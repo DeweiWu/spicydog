@@ -1,6 +1,6 @@
 # 把网页适配成工具卡
 
-[返回辣狗首页](../README.md) · [查看 Hacker News 完整脚本](../Resources/HN.user.js)
+[返回辣狗首页](../README.md) · [查看 Hacker News 完整脚本](../plugins/HN.user.js) · [通过 PR 贡献脚本](../plugins/README.md)
 
 先在「工具卡」里填好打开网址，确认网页能正常打开。再点「添加脚本」，粘贴 UserScript 或导入 JS 文件。想让 AI 帮忙，可以从「卡片适配指南」复制提示词，补充目标网址、要保留的信息和常用操作。
 
