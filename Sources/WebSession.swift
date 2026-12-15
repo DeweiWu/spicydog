@@ -1,0 +1,294 @@
+import AppKit
+import WebKit
+
+final class ToolWebView: WKWebView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        alphaValue == 0 ? nil : super.hitTest(point)
+    }
+
+    override var needsPanelToBecomeKey: Bool { true }
+}
+
+enum BrowserLinks {
+    static func accepts(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty else { return false }
+        return (scheme == "http" || scheme == "https") && url.user == nil && url.password == nil
+    }
+
+    // Use WebKit's popup path so page scripts cannot bypass its user gesture checks.
+    static let script = """
+    (() => {
+        const open = window.open.bind(window);
+        window.SpicyDog = Object.freeze({
+            openInBrowser(address) {
+                let url;
+                try { url = new URL(address, document.baseURI); } catch { return; }
+                if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+                open(url.href, '_blank', 'noopener,noreferrer');
+            }
+        });
+    })();
+    """
+}
+
+final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let view: WKWebView
+    let homeURL: URL?
+    var onStatusChange: (() -> Void)?
+    private(set) var error: String?
+    private(set) var documentRevision = 0
+    private var hasAdapter = false
+    private var settleTimeout: DispatchWorkItem?
+    private var presentationNavigation: WKNavigation? {
+        didSet {
+            settleTimeout?.cancel()
+            settleTimeout = nil
+        }
+    }
+    var isPreparing: Bool { presentationNavigation != nil }
+    private var lastRequest: URLRequest?
+    private var mainFrameMethod = "GET"
+    private var backObservation: NSKeyValueObservation?
+
+    init(tool: WebTool) {
+        homeURL = tool.url
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: BrowserLinks.script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.scrollbarStyle, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
+        if let url = tool.url {
+            for script in tool.scripts {
+                guard let injection = script.injection(for: url) else { continue }
+                hasAdapter = true
+                configuration.userContentController.addUserScript(
+                    WKUserScript(source: injection.source, injectionTime: injection.atStart ? .atDocumentStart : .atDocumentEnd,
+                                 forMainFrameOnly: true)
+                )
+            }
+        }
+        view = ToolWebView(frame: .zero, configuration: configuration)
+        super.init()
+        view.underPageBackgroundColor = .clear
+        view.setValue(false, forKey: "drawsBackground")
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        backObservation = view.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.onStatusChange?() }
+        }
+    }
+
+    private static let scrollbarStyle = """
+    (() => {
+        const style = document.createElement('style');
+        style.textContent = `
+            @media (prefers-contrast: no-preference) {
+                :root { scrollbar-width: thin; }
+                ::-webkit-scrollbar { width: 5px; height: 5px; }
+                ::-webkit-scrollbar-thumb { background: rgba(110, 120, 138, .52); border-radius: 5px; }
+                ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+            }
+        `;
+        (document.head || document.documentElement).prepend(style);
+    })();
+    """
+
+    private func open(_ url: URL) -> WKNavigation? {
+        let request = URLRequest(url: url)
+        lastRequest = request
+        return view.load(request)
+    }
+
+    func goHome() {
+        guard let homeURL else { return }
+        presentationNavigation = open(homeURL)
+        updateError(nil)
+    }
+
+    func reload() {
+        if error != nil, let lastRequest {
+            presentationNavigation = view.load(lastRequest)
+        } else {
+            presentationNavigation = view.reload()
+        }
+        onStatusChange?()
+    }
+
+    func refreshForPresentation(entryURL: URL) {
+        guard !isPreparing else { return }
+        // Reopening a card must not replay an earlier form submission.
+        if error != nil || mainFrameMethod != "GET" || view.backForwardList.currentItem == nil {
+            presentationNavigation = open(entryURL)
+        } else {
+            presentationNavigation = view.reloadFromOrigin() ?? open(entryURL)
+        }
+        onStatusChange?()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.targetFrame?.isMainFrame == true {
+            mainFrameMethod = navigationAction.request.httpMethod?.uppercased() ?? "GET"
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let navigation, isPreparing || hasAdapter {
+            presentationNavigation = navigation
+        }
+        if let url = webView.url { lastRequest = URLRequest(url: url) }
+        updateError(nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = webView.url { lastRequest = URLRequest(url: url) }
+        documentRevision += 1
+        guard hasAdapter, let navigation, presentationNavigation === navigation else {
+            finishPresentation(navigation)
+            updateError(nil)
+            return
+        }
+        // A script can still be rebuilding the card after the main frame finishes.
+        let reveal = { [weak self, weak navigation] in
+            guard let self, let navigation, self.presentationNavigation === navigation else { return }
+            self.finishPresentation(navigation)
+            self.updateError(nil)
+        }
+        let timeout = DispatchWorkItem(block: reveal)
+        settleTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+        webView.callAsyncJavaScript(Self.waitForCard, arguments: [:], in: nil, in: .defaultClient) { _ in
+            reveal()
+        }
+    }
+
+    static let waitForCard = """
+    return await new Promise(resolve => {
+        const root = document.documentElement;
+        const start = performance.now();
+        let quiet, limit, frame, paintLimit, done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            observer.disconnect();
+            clearTimeout(quiet);
+            clearTimeout(limit);
+            clearTimeout(paintLimit);
+            cancelAnimationFrame(frame);
+            resolve(true);
+        };
+        const painted = () => {
+            paintLimit = setTimeout(finish, 150);
+            frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+        };
+        const changed = () => {
+            clearTimeout(paintLimit);
+            clearTimeout(quiet);
+            cancelAnimationFrame(frame);
+            const state = root.getAttribute('data-spicydog-ready');
+            if (state === 'true') {
+                observer.disconnect();
+                painted();
+            } else if (state !== 'false') {
+                quiet = setTimeout(painted, Math.max(280, 600 - (performance.now() - start)));
+            }
+        };
+        const observer = new MutationObserver(changed);
+        observer.observe(root, { subtree: true, childList: true, characterData: true,
+            attributes: true, attributeFilter: ['class','style','hidden','data-spicydog-ready'] });
+        limit = setTimeout(finish, 2800);
+        changed();
+    });
+    """
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        report(error, navigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        report(error, navigation: navigation)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        presentationNavigation = nil
+        updateError("页面已停止运行，请重新加载。")
+    }
+
+    private func finishPresentation(_ navigation: WKNavigation?) {
+        if presentationNavigation === navigation { presentationNavigation = nil }
+    }
+
+    private func report(_ error: Error, navigation: WKNavigation?) {
+        let preparationEnded = presentationNavigation != nil && presentationNavigation === navigation
+        finishPresentation(navigation)
+        let underlying = error as NSError
+        if underlying.domain == NSURLErrorDomain && underlying.code == NSURLErrorCancelled {
+            if preparationEnded { onStatusChange?() }
+            return
+        }
+        if let url = underlying.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
+            lastRequest = URLRequest(url: url)
+        }
+        updateError(error.localizedDescription)
+    }
+
+    private func updateError(_ message: String?) {
+        error = message
+        onStatusChange?()
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let request = navigationAction.request
+        guard navigationAction.targetFrame == nil, let url = request.url, BrowserLinks.accepts(url) else { return nil }
+        if (request.httpMethod ?? "GET").uppercased() == "GET" {
+            NSWorkspace.shared.open(url)
+        } else {
+            // Opening a URL externally would discard submitted form data.
+            lastRequest = request
+            webView.load(request)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        showDialog(message, frame: frame, cancel: false) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        showDialog(message, frame: frame, cancel: true, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        let entry = NSTextField(frame: NSRect(x: 0, y: 0, width: 290, height: 24))
+        entry.stringValue = defaultText ?? ""
+        showDialog(prompt, frame: frame, cancel: true, accessory: entry) { accepted in
+            completionHandler(accepted ? entry.stringValue : nil)
+        }
+    }
+
+    private func showDialog(_ message: String, frame: WKFrameInfo, cancel: Bool,
+                            accessory: NSView? = nil, completion: @escaping (Bool) -> Void) {
+        guard let window = view.window, window.isVisible, window.attachedSheet == nil,
+              view.alphaValue > 0, !view.isHiddenOrHasHiddenAncestor else { completion(false); return }
+        let alert = NSAlert()
+        alert.messageText = frame.securityOrigin.host.isEmpty ? "网页消息" : frame.securityOrigin.host
+        alert.informativeText = message
+        alert.addButton(withTitle: "确定")
+        if cancel { alert.addButton(withTitle: "取消") }
+        alert.accessoryView = accessory
+        alert.beginSheetModal(for: window) { response in
+            completion(response == .alertFirstButtonReturn)
+        }
+    }
+}

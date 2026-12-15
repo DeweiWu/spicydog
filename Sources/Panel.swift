@@ -1,0 +1,491 @@
+import AppKit
+import QuartzCore
+
+extension CardAccent {
+    var swatch: (name: String, color: NSColor) {
+        let name: String
+        let rgb: Int
+        switch self {
+        case .peach: (name, rgb) = ("蜜桃橙", 0xFFAB87)
+        case .mint: (name, rgb) = ("薄荷绿", 0x72DAB3)
+        case .sky: (name, rgb) = ("晴空蓝", 0x89B8FF)
+        case .lavender: (name, rgb) = ("香芋紫", 0xC2A1F7)
+        case .honey: (name, rgb) = ("奶油黄", 0xFFD371)
+        case .rose: (name, rgb) = ("莓果粉", 0xFF98B6)
+        case .aqua: (name, rgb) = ("冰川青", 0x74D7E8)
+        case .lime: (name, rgb) = ("青柠绿", 0xB9DE7B)
+        }
+        return (name, NSColor(srgbRed: CGFloat(rgb >> 16) / 255,
+                              green: CGFloat((rgb >> 8) & 255) / 255,
+                              blue: CGFloat(rgb & 255) / 255, alpha: 1))
+    }
+}
+
+struct ToolCardLayout {
+    static let standardContentWidth = 300
+    static let standardContentHeight = 360
+    static let narrowContentWidth = 240
+    static let emptyHeight: CGFloat = 110
+    static let contentInset: CGFloat = 1
+    static let footerHeight: CGFloat = 46
+    static let padding: CGFloat = 10
+    static let gap: CGFloat = 14
+    static var cardHeight: CGFloat { CGFloat(standardContentHeight) + 2 * contentInset + footerHeight }
+    static var preferredWidth: CGFloat { CGFloat(standardContentWidth) + 2 * contentInset }
+    static var minimumWidth: CGFloat { CGFloat(narrowContentWidth) + 2 * contentInset }
+
+    static func preferredDeckWidth(for toolCount: Int) -> CGFloat {
+        let count = CGFloat(max(1, toolCount))
+        return count * preferredWidth + (count - 1) * gap + 2 * padding
+    }
+
+    static func cardWidth(toolCount: Int, viewportWidth: CGFloat) -> CGFloat {
+        let count = CGFloat(max(1, toolCount))
+        let available = max(1, viewportWidth - 2 * padding)
+        let fitted = (available - (count - 1) * gap) / count
+        return min(available, preferredWidth, max(minimumWidth, fitted)).rounded(.down)
+    }
+}
+
+final class ToolPanel: NSPanel {
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+}
+
+final class PanelContent: NSView {
+    let addTools = NSButton(title: "打开设置", target: nil, action: nil)
+    private let scroll = NSScrollView()
+    private let row = NSView()
+    private let emptyCard = CardSurface()
+    private let emptyHint = NSTextField(labelWithString: "添加网站后，可从刘海快速打开。")
+    private var cards: [UUID: ToolCardView] = [:]
+    private var order: [UUID] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        emptyCard.wantsLayer = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.horizontalScrollElasticity = .automatic
+        scroll.documentView = row
+        emptyHint.textColor = .secondaryLabelColor
+        emptyHint.alignment = .center
+        addTools.bezelStyle = .rounded
+        emptyCard.addSubview(emptyHint)
+        emptyCard.addSubview(addTools)
+        addSubview(scroll)
+        addSubview(emptyCard)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func present(_ tools: [WebTool], sessions: [UUID: WebSession], transparency: Double) {
+        let visibleIDs = Set(tools.map(\.id))
+        for id in cards.keys.filter({ !visibleIDs.contains($0) }) {
+            cards.removeValue(forKey: id)?.removeFromSuperview()
+        }
+        order = tools.map(\.id)
+        for tool in tools {
+            let card: ToolCardView
+            if let existing = cards[tool.id] {
+                card = existing
+            } else {
+                card = ToolCardView()
+                cards[tool.id] = card
+                row.addSubview(card)
+            }
+            card.setGlass(transparency)
+            card.accent = tool.accent ?? .peach
+            card.present(name: tool.displayName, session: sessions[tool.id])
+        }
+        scroll.isHidden = tools.isEmpty
+        emptyCard.isHidden = !tools.isEmpty
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    private let entranceKey = "deckEntrance"
+
+    private var entranceRevision = 0
+
+    func cancelEntrance() {
+        entranceRevision &+= 1
+        emptyCard.layer?.removeAnimation(forKey: entranceKey)
+        for card in cards.values {
+            card.layer?.removeAnimation(forKey: entranceKey)
+            card.deferPreview = false
+            card.stopLoadingAnimation()
+        }
+    }
+
+    func beginEntrance(fast: Bool) {
+        cancelEntrance()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        layoutSubtreeIfNeeded()
+        let revision = entranceRevision
+        let viewport = scroll.contentView.bounds
+        let visible = order.compactMap { cards[$0] }.filter { viewport.intersects($0.frame) }
+        let views: [NSView] = order.isEmpty ? [emptyCard] : visible
+        let light = ProcessInfo.processInfo.isLowPowerModeEnabled || visible.count > 5
+        // Keep WebKit at its final size. Animate only the presentation layer.
+        for view in views {
+            guard let layer = view.layer else { continue }
+            let dx = order.isEmpty ? 0 : viewport.midX - view.frame.midX
+            let delay = (fast || light) ? 0 : min(0.075, Double(abs(dx)) * 0.00012)
+            let duration = light ? 0.21 : (fast ? 0.22 : 0.34)
+            let motion = CAKeyframeAnimation(keyPath: "transform")
+            func pose(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat) -> NSValue {
+                let move = CATransform3DMakeTranslation(x, view.isFlipped ? -y : y, 0)
+                return NSValue(caTransform3D: CATransform3DScale(move, scale, scale, 1))
+            }
+            if light {
+                motion.values = [pose(0, 18, 1), pose(0, 0, 1)]
+                motion.timingFunctions = [CAMediaTimingFunction(name: .easeOut)]
+            } else {
+                motion.values = [pose(dx * 0.19, 67, 0.82), pose(0, -3, 1.008), pose(0, 0, 1)]
+                motion.keyTimes = [0, 0.72, 1]
+                motion.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.28, 1),
+                                          CAMediaTimingFunction(name: .easeInEaseOut)]
+            }
+            motion.duration = duration
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = duration * 0.52
+            let group = CAAnimationGroup()
+            group.animations = [motion, fade]
+            group.duration = duration
+            group.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+            group.fillMode = .backwards
+            (view as? ToolCardView)?.deferPreview = true
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self, weak view] in
+                guard self?.entranceRevision == revision, let card = view as? ToolCardView else { return }
+                card.deferPreview = false
+                card.updateStatus()
+            }
+            layer.add(group, forKey: entranceKey)
+            CATransaction.commit()
+        }
+    }
+
+    func trackPointer(_ point: NSPoint) {
+        for card in cards.values {
+            let local = card.convert(point, from: nil)
+            card.trackPointer(local)
+        }
+    }
+
+    func updateStatus(for id: UUID) { cards[id]?.updateStatus() }
+
+    override func layout() {
+        super.layout()
+        let padding = ToolCardLayout.padding
+        let height = max(1, bounds.height - 2 * padding)
+        if order.isEmpty {
+            emptyCard.frame = bounds.insetBy(dx: padding, dy: padding)
+            emptyHint.frame = NSRect(x: 10, y: height / 2 + 3, width: max(1, emptyCard.bounds.width - 20), height: 20)
+            addTools.frame = NSRect(x: emptyCard.bounds.midX - 47, y: height / 2 - 31, width: 94, height: 28)
+            return
+        }
+        scroll.frame = bounds
+        let width = ToolCardLayout.cardWidth(toolCount: order.count, viewportWidth: bounds.width)
+        let gap = ToolCardLayout.gap
+        let rowWidth = 2 * padding + CGFloat(order.count) * width + CGFloat(order.count - 1) * gap
+        row.setFrameSize(NSSize(width: max(bounds.width, rowWidth), height: bounds.height))
+        let left = max(padding, (bounds.width - rowWidth) / 2 + padding)
+        for (index, id) in order.enumerated() {
+            cards[id]?.frame = NSRect(x: left + CGFloat(index) * (width + gap), y: padding,
+                                     width: width, height: height)
+        }
+    }
+}
+
+private final class ToolCardView: NSView {
+    private let edge = CAShapeLayer()
+    var accent: CardAccent = .peach {
+        didSet { edge.fillColor = accent.swatch.color.cgColor }
+    }
+    private let surface = NSVisualEffectView()
+    private let tint = NSView()
+    private let controls = NSView()
+    private var showingControls = false
+    private var pointerInPage = false
+    private let page = NSView()
+    private let preview = NSImageView()
+    private let spinner = NSProgressIndicator()
+    private let loading = NSTextField(labelWithString: "正在加载…")
+    private let errorBar = NSTextField(wrappingLabelWithString: "")
+    private let back = NSButton()
+    private let home = NSButton()
+    private let reload = NSButton()
+    private weak var session: WebSession?
+    private weak var installedView: NSView?
+    private var previewRevision: Int?
+    private var captureInProgress: Int?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.21
+        layer?.shadowRadius = 4
+        layer?.shadowOffset = CGSize(width: 0, height: -3)
+        edge.actions = ["path": NSNull(), "fillColor": NSNull()]
+        layer?.addSublayer(edge)
+        prepareGlass(surface, radius: 18)
+        tint.wantsLayer = true
+        tint.layer?.cornerRadius = 18
+        tint.layer?.cornerCurve = .continuous
+        surface.material = .menu
+        page.wantsLayer = true
+        page.layer?.cornerRadius = 17
+        page.layer?.masksToBounds = true
+        controls.alphaValue = 0
+        controls.isHidden = true
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.setAccessibilityElement(false)
+        preview.isHidden = true
+        loading.alignment = .center
+        loading.textColor = .secondaryLabelColor
+        loading.isHidden = true
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.appearance = NSAppearance(named: .aqua)
+        loading.appearance = spinner.appearance
+        configure(back, symbol: "chevron.left", label: "返回", action: #selector(goBack))
+        configure(home, symbol: "house", label: "首页", action: #selector(goHome))
+        configure(reload, symbol: "arrow.clockwise", label: "刷新", action: #selector(reloadPage))
+        errorBar.backgroundColor = .windowBackgroundColor
+        errorBar.drawsBackground = true
+        errorBar.textColor = .secondaryLabelColor
+        errorBar.alignment = .center
+        errorBar.maximumNumberOfLines = 3
+        errorBar.isHidden = true
+        for view in [preview, loading, spinner, errorBar] { page.addSubview(view) }
+        for view in [surface, tint, page, controls] { addSubview(view) }
+        for (index, button) in [back, home, reload].enumerated() {
+            let circle = NSVisualEffectView()
+            prepareGlass(circle, radius: 17)
+            circle.frame = NSRect(x: index * 44, y: 0, width: 34, height: 34)
+            controls.addSubview(circle)
+            button.frame = circle.bounds
+            circle.addSubview(button)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func present(name: String, session: WebSession?) {
+        page.setAccessibilityLabel(name)
+        self.session = session
+        let nextView = session?.view
+        if installedView !== nextView {
+            installedView?.removeFromSuperview()
+            installedView = nextView
+            preview.image = nil
+            previewRevision = nil
+            captureInProgress = nil
+            if let view = nextView {
+                view.frame = page.bounds
+                view.autoresizingMask = [.width, .height]
+                page.addSubview(view, positioned: .below, relativeTo: preview)
+            }
+        }
+        updateStatus()
+    }
+
+    func updateStatus() {
+        let preparing = session?.isPreparing == true
+        let error = session?.error
+        let showCachedPage = preview.image != nil && (preparing || error != nil)
+        let covered = preparing || showCachedPage
+        // Keep the cached image non-interactive, including transparent areas.
+        if covered {
+            page.layer?.removeAnimation(forKey: "revealPage")
+            pointerInPage = false
+        } else if (!preview.isHidden || !loading.isHidden), error == nil,
+                  window?.isVisible == true, !visibleRect.isEmpty,
+                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let reveal = CATransition()
+            reveal.type = .fade
+            reveal.duration = 0.14
+            page.layer?.add(reveal, forKey: "revealPage")
+        }
+        // Keep WebKit in the view hierarchy so frame callbacks can run under the cover.
+        session?.view.alphaValue = covered ? 0 : 1
+        if preparing && window?.isVisible == true {
+            spinner.startAnimation(nil)
+        } else {
+            spinner.stopAnimation(nil)
+        }
+        if preview.isHidden == showCachedPage { needsLayout = true }
+        preview.isHidden = !showCachedPage
+        loading.isHidden = !preparing || showCachedPage
+        errorBar.stringValue = error.map { "加载失败 · \($0)" } ?? ""
+        errorBar.isHidden = preparing || error == nil
+        back.isEnabled = !preparing && (session?.view.canGoBack ?? false)
+        home.isEnabled = session?.homeURL != nil
+        reload.isEnabled = !preparing && session != nil
+        if !preparing, error == nil { cachePreviewIfNeeded() }
+    }
+
+    func stopLoadingAnimation() { spinner.stopAnimation(nil) }
+
+    var deferPreview = false
+
+    private func cachePreviewIfNeeded() {
+        guard !deferPreview else { return }
+        guard let session, session.documentRevision > 0,
+              window?.isVisible == true, !session.view.bounds.isEmpty else { return }
+        let revision = session.documentRevision
+        guard previewRevision != revision, captureInProgress != revision else { return }
+        captureInProgress = revision
+        session.view.takeSnapshot(with: nil) { [weak self, weak session] image, _ in
+            guard let self, let session, self.session === session, self.captureInProgress == revision else { return }
+            self.captureInProgress = nil
+            guard let image, session.documentRevision == revision, !session.isPreparing, session.error == nil else { return }
+            self.preview.image = image
+            self.previewRevision = revision
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let height = bounds.height
+        let footer = ToolCardLayout.footerHeight
+        surface.frame = NSRect(x: 0, y: footer, width: width, height: max(1, height - footer))
+        // A tapered lip outside the web viewport, ending at the two lower tangents.
+        let box = surface.frame
+        let r = min(18, box.width / 2, box.height / 2)
+        let y = box.minY, w = box.width, depth: CGFloat = 3.5
+        let lip = CGMutablePath()
+        lip.move(to: CGPoint(x: 0, y: y + r))
+        lip.addCurve(to: CGPoint(x: r, y: y - depth), control1: CGPoint(x: 0, y: y + 2),
+                     control2: CGPoint(x: r * 0.28, y: y - depth))
+        lip.addLine(to: CGPoint(x: w - r, y: y - depth))
+        lip.addCurve(to: CGPoint(x: w, y: y + r), control1: CGPoint(x: w - r * 0.28, y: y - depth),
+                     control2: CGPoint(x: w, y: y + 2))
+        lip.addArc(tangent1End: CGPoint(x: w, y: y), tangent2End: CGPoint(x: w - r, y: y), radius: r)
+        lip.addLine(to: CGPoint(x: r, y: y))
+        lip.addArc(tangent1End: CGPoint(x: 0, y: y), tangent2End: CGPoint(x: 0, y: y + r), radius: r)
+        lip.closeSubpath()
+        edge.path = lip
+        layer?.shadowPath = CGPath(roundedRect: box, cornerWidth: r, cornerHeight: r, transform: nil)
+        tint.frame = surface.frame
+        let inset = ToolCardLayout.contentInset
+        page.frame = surface.frame.insetBy(dx: inset, dy: inset)
+        let viewportHeight = page.bounds.height
+        controls.frame = NSRect(x: (width - 122) / 2, y: 0, width: 122, height: 34)
+        session?.view.frame = page.bounds
+        preview.frame = page.bounds
+        spinner.frame = NSRect(x: preview.isHidden ? (page.bounds.width - 16) / 2 : page.bounds.width - 27,
+                               y: preview.isHidden ? viewportHeight / 2 + 4 : viewportHeight - 27,
+                               width: 16, height: 16)
+        loading.frame = NSRect(x: 12, y: viewportHeight / 2 - 25, width: max(1, width - 26), height: 20)
+        errorBar.frame = NSRect(x: 10, y: max(0, viewportHeight - 47), width: max(1, width - 22), height: 41)
+    }
+
+    private func prepareGlass(_ glass: NSVisualEffectView, radius: CGFloat) {
+        glass.material = .underWindowBackground
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.appearance = NSAppearance(named: .aqua)
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = radius
+        glass.layer?.cornerCurve = .continuous
+        glass.layer?.masksToBounds = true
+        glass.layer?.borderWidth = 1
+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.72).cgColor
+    }
+
+    func setGlass(_ transparency: Double) {
+        // Keep the backdrop at full strength so unblurred desktop pixels never bleed through.
+        let amount = CGFloat(transparency)
+        tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(pow(1 - amount / 0.8, 3)).cgColor
+        pointerInPage = false
+        showingControls = false
+        controls.isHidden = true
+        controls.alphaValue = 0
+    }
+
+    func trackPointer(_ point: NSPoint) {
+        let inside = page.frame.contains(point) && visibleRect.contains(point)
+        if inside && !pointerInPage, let window, let web = session?.view, web.alphaValue > 0 {
+            pointerInPage = true
+            window.makeKey()
+            // Preserve WebKit's own responder when editing a field inside this card.
+            if (window.firstResponder as? NSView)?.isDescendant(of: web) != true {
+                window.makeFirstResponder(web)
+            }
+            // A panel can appear under a stationary pointer before WebKit receives a move.
+            if let move = NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil),
+                                            modifierFlags: NSEvent.modifierFlags,
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: window.windowNumber, context: nil,
+                                            eventNumber: 0, clickCount: 0, pressure: 0) {
+                window.sendEvent(move)
+            }
+        } else if !inside {
+            pointerInPage = false
+        }
+        let show = surface.frame.contains(point) || (showingControls && bounds.contains(point))
+        guard show != showingControls else { return }
+        showingControls = show
+        if show { controls.isHidden = false }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+            controls.animator().alphaValue = show ? 1 : 0
+        } completionHandler: { [weak self] in
+            guard let self, !self.showingControls else { return }
+            self.controls.isHidden = true
+        }
+    }
+
+    @objc private func goBack() { session?.view.goBack() }
+    @objc private func goHome() { session?.goHome() }
+    @objc private func reloadPage() { session?.reload() }
+
+    private func configure(_ button: NSButton, symbol: String, label: String, action: Selector) {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.imagePosition = .imageOnly
+        button.isBordered = false
+        button.contentTintColor = .labelColor
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.target = self
+        button.action = action
+    }
+}
+
+private final class CardSurface: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 17, yRadius: 17)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.24)
+        shadow.shadowBlurRadius = 8
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.set()
+        NSColor.windowBackgroundColor.setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.separatorColor.withAlphaComponent(0.42).setStroke()
+        path.lineWidth = 0.75
+        path.stroke()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}

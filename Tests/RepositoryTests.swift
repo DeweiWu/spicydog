@@ -1,0 +1,204 @@
+import Foundation
+import Security
+import CryptoKit
+
+@main
+struct RepositoryTests {
+    static func main() async throws {
+        let signing = Curve25519.Signing.PrivateKey()
+        let bytes = Data("demo".utf8)
+        let release = AppRelease(version: "0.2.1", notes: "", build: 34, sha256: Data(SHA256.hash(data: bytes)))
+        let payload = try JSONEncoder().encode(release)
+        let signed = try JSONEncoder().encode(AppRelease.Envelope(payload: payload, signature: signing.signature(for: payload)))
+        let verified = try AppRelease.verified(signed, key: signing.publicKey.rawRepresentation)
+        precondition(verified.isNewer(than: 33) && !verified.isNewer(than: 34) && !verified.isNewer(than: 35))
+        precondition((try? AppRelease.verified(signed, key: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)) == nil)
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: image) }
+        try bytes.write(to: image)
+        try verified.verifyImage(image)
+        try Data("changed".utf8).write(to: image)
+        precondition((try? verified.verifyImage(image)) == nil)
+        print("Update signature, digest and version checks passed")
+        var colors = Configuration()
+        let legacyTools = try JSONSerialization.jsonObject(with: JSONEncoder().encode([WebTool(), WebTool()]))
+        let legacyColors = try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: ["tools": legacyTools]))
+        precondition(legacyColors.tools.map(\.accent) == [.peach, .mint])
+        for _ in CardAccent.allCases { colors.tools.append(WebTool()) }
+        precondition(Set(colors.tools.compactMap(\.accent)).count == CardAccent.allCases.count)
+        colors.tools[0].accent = .rose
+        colors.tools.reverse()
+        let restoredColors = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(colors))
+        precondition(restoredColors.tools.last?.accent == .rose)
+        for address in ["https://example.org/a?q=1#b", "http://localhost:8080/"] {
+            precondition(BrowserLinks.accepts(URL(string: address)!))
+        }
+        for address in ["file:///tmp/a", "javascript:alert(1)", "https://user:pass@example.org", "https:/missing", "/relative"] {
+            precondition(!BrowserLinks.accepts(URL(string: address)!))
+        }
+        let template = UserScript.cardTemplate.source
+        let guide = ScriptGenerationGuide.shared
+        let prompt = guide.prompt
+        for section in [guide.content, guide.scenarios, guide.theme, guide.colors, guide.glass, guide.links, guide.checks, template] {
+            precondition(prompt.components(separatedBy: section).count == 2)
+        }
+        precondition(guide.links.contains("首选 SpicyDog.openInBrowser(url)") &&
+                     guide.links.contains("必须适配跳转后的页面") && guide.links.contains("恢复筛选和滚动位置"))
+        precondition(template.contains("color-scheme: light") && !template.contains("prefers-color-scheme"))
+        let sample = Plugin("tasks.user.js", template)!
+        precondition(sample.install("demo", subscribed: false).address == "https://example.com/tasks")
+        precondition(!sample.metadata.matches.isEmpty && sample.version == "1.0.0")
+        let missingURL = template.components(separatedBy: "\n").filter { !$0.contains("@url") }.joined(separator: "\n")
+        precondition(Plugin("tasks.user.js", missingURL) == nil)
+        precondition(Plugin("tasks.user.js", template.replacingOccurrences(of: "https://example.com/tasks", with: "https://example.com/*")) == nil)
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [Fixture.self]
+        let base = "https://raw.githubusercontent.com/owner/repo/main/"
+        if let dir = ProcessInfo.processInfo.environment["SPICYDOG_TEST_CERTS"] {
+            let endpoint = UUID().uuidString + ".invalid:8082"
+            func check(_ file: String, _ expected: URLSession.AuthChallengeDisposition) throws -> RepositoryTrust? {
+                let data = try Data(contentsOf: URL(fileURLWithPath: dir + "/" + file))
+                let cert = SecCertificateCreateWithData(nil, data as CFData)!
+                var trust: SecTrust?
+                let status = SecTrustCreateWithCertificates(cert, SecPolicyCreateSSL(true, "localhost" as CFString), &trust)
+                precondition(status == errSecSuccess)
+                SecTrustSetNetworkFetchAllowed(trust!, false)
+                let delegate = NoRedirect()
+                delegate.evaluate(trust!, endpoint: endpoint) { action, _ in precondition(action == expected) }
+                return delegate.pending
+            }
+            let first = try check("one", .cancelAuthenticationChallenge)!
+            let defaults = UserDefaults.standard
+            defer { defaults.removeObject(forKey: first.key) }
+            precondition(first.previous == nil && defaults.string(forKey: first.key) == nil)
+            first.remember()
+            _ = try check("one", .useCredential)
+            let changed = try check("two", .cancelAuthenticationChallenge)!
+            precondition(changed.previous == first.digest && changed.digest != first.digest)
+            precondition(defaults.string(forKey: first.key) == first.digest)
+            changed.remember()
+            _ = try check("two", .useCredential)
+            print("TLS trust checks passed")
+        }
+        for location in ["https://github.com/owner/repo", "https://example.org/store", "https://example.org/store/"] {
+            let listing = try await Catalog.resolve(location, configuration: session)
+            precondition(listing.plugins.count == 1 && listing.plugins[0].deferred)
+            let fetched = try await listing.materialize(listing.plugins[0], configuration: session)
+            precondition(fetched.id == "plugins/Demo.user.js" && !fetched.source.isEmpty)
+        }
+        let index = try await Catalog.resolve(base + "index.json", configuration: session)
+        let direct = try await Catalog.resolve(base + "plugins/Demo.user.js", configuration: session)
+        precondition(index.title == "Demo" && index.plugins.count == 1)
+        precondition(index.plugins.first?.source == direct.plugins.first?.source && direct.plugins.first?.metadata.author == "Demo")
+        for path in ["../x.user.js", "https://example.org/x.user.js", "/plugins/X.user.js"] {
+            let invalid = Data(#"{"name":"Demo","version":1,"plugins":[{"script":"\#(path)"}]}"#.utf8)
+            precondition((try? Catalog.Index.parse(invalid)) == nil)
+        }
+        var subscriptions = Configuration()
+        subscriptions.tools = [direct.plugins[0].install(direct.repository, subscribed: true)]
+        subscriptions.repository = index.repository
+        let updated = Plugin(direct.plugins[0].id, direct.plugins[0].source.replacingOccurrences(of: "1.0.0", with: "1.1.0"))!
+        Catalog(repository: direct.repository, plugins: [updated]).apply(to: &subscriptions)
+        precondition(subscriptions.tools[0].origin?.version == "1.1.0" && subscriptions.repository == index.repository)
+
+        let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let repo = "https://example.com/team/demo.git"
+        for address in [repo, "git@example.com:team/demo.git", "ssh://git@example.com:22/team/demo.git", "https://example.com/group/team/demo/"] {
+            precondition(Catalog.displayName(address) == "team/demo")
+        }
+        let catalog = try Catalog.read(repo, root)
+        precondition(catalog.plugins.count == 1 && catalog.skipped == 1)
+        let latest = catalog.plugins[0]
+        let described = UserScriptMetadata("// ==UserScript==\n// @description Example\n// ==/UserScript==")
+        precondition(described.summary == "Example")
+        let legacy = try JSONDecoder().decode(Configuration.self, from: Data(#"{"panel":{"hoverEnabled":true,"autoHide":false,"hoverDelay":0.39,"hideDelay":0.92}}"#.utf8))
+        precondition(legacy.panel.hoverDelay == 0.39 && legacy.panel.hideDelay == 0.92)
+        let old = Plugin(latest.id, latest.source.replacingOccurrences(of: "1.10", with: "1.9"))!
+        var config = try JSONDecoder().decode(Configuration.self, from: Data(#"{"tools":[]}"#.utf8))
+        var multi = try JSONDecoder().decode(Configuration.self, from: Data(#"{"repository":"https://example.com/team/demo.git"}"#.utf8))
+        let other = "https://example.org/plugins/index.json"
+        precondition(multi.repositories == [repo] && multi.trackedSources.contains(repo))
+        let newer = Catalog(repository: other, plugins: [latest])
+        multi.subscribe(Catalog(repository: other, plugins: []))
+        multi.record(newer)
+        multi.record(newer)
+        precondition(multi.pluginBadge == 1 && multi.snapshots[other]?.unread == [latest.id])
+        multi.record(catalog)
+        precondition(multi.snapshots[repo]?.unread.isEmpty == true)
+        multi.tools = [old.install(repo, subscribed: false), old.install(other, subscribed: true)]
+        multi.record(newer)
+        precondition(multi.pluginBadge == 2 && multi.updateCount(repo) == 1)
+        catalog.apply(to: &multi)
+        newer.apply(to: &multi)
+        precondition(multi.tools[0].origin?.version == old.version && multi.tools[1].origin?.version == latest.version)
+        precondition(multi.pluginBadge == 1)
+        multi.unsubscribe(repo)
+        precondition(multi.pluginBadge == 0 && multi.tools.count == 2 && multi.trackedSources == [other])
+        multi.subscribe(catalog)
+        precondition(multi.pluginBadge == 1 && multi.repositories.count == 2)
+        let restored = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(multi))
+        precondition(restored == multi)
+        precondition(Catalog.sourceKey("https://example.org/plugins/") == Catalog.sourceKey(other))
+        print("Multiple repository checks passed")
+        let card = old.install(repo, subscribed: true)
+        var edited = card
+        edited.scripts[0].source += "\n// custom"
+        var changed = card
+        changed.address += "other"
+        config.tools = [card, edited, changed, old.install(repo, subscribed: false), old.install("other", subscribed: true)]
+        var manual = WebTool()
+        manual.applyScript(UserScript(source: latest.source))
+        precondition(manual.name == latest.name && manual.address == latest.address)
+        manual.name = "Custom"; manual.address = "https://example.com/custom"
+        manual.applyScript(UserScript(source: latest.source))
+        precondition(manual.name == "Custom" && manual.address == "https://example.com/custom")
+        var renamed = card; renamed.name = "Local name"
+        precondition(latest.install(repo, subscribed: true, over: renamed).name == renamed.name)
+        let before = config.tools
+        catalog.apply(to: &config)
+        precondition(config.tools[0].id == card.id && config.tools[0].scripts[0].source == latest.source)
+        precondition(config.tools.dropFirst() == before.dropFirst())
+        precondition(!old.canUpdate(config.tools[0]))
+        let broader = Plugin(latest.id, latest.source.replacingOccurrences(of: "tasks*", with: "*"))!
+        precondition(!broader.canUpdate(card))
+        let saved = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(config))
+        precondition(saved.tools == config.tools)
+        for bad in ["file:///tmp/x", "https://user:pass@example.com/r", "ext::bad"] {
+            if (try? Catalog.fetch(bad)) != nil { fatalError() }
+        }
+        print("Repository checks passed")
+    }
+}
+
+final class Fixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let value: String
+        switch url.path {
+        case "/repos/owner/repo":
+            value = #"{"default_branch":"stable"}"#
+        case "/owner/repo/stable/index.json", "/store/index.json":
+            value = #"{"version":1,"name":"Demo","plugins":[{"script":"plugins/Demo.user.js","name":"Example","version":"1.0.0","url":"https://example.org/"}]}"#
+        case "/owner/repo/main/index.json":
+            value = #"{"version":1,"name":"Demo","plugins":[{"script":"plugins/Demo.user.js"}]}"#
+        case "/owner/repo/main/plugins/Demo.user.js", "/owner/repo/stable/plugins/Demo.user.js", "/store/plugins/Demo.user.js":
+            value = """
+            // ==UserScript==
+            // @name Example
+            // @version 1.0.0
+            // @author Demo
+            // @url https://example.org/
+            // @match https://example.org/*
+            // ==/UserScript==
+            console.log(1)
+            """
+        default: fatalError(url.path)
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(value.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}

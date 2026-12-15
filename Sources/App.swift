@@ -1,0 +1,474 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let store: ConfigurationStore
+    private let panel: ToolPanel
+    private let content: PanelContent
+    private let hotKey = ShortcutRegistration()
+    private let notchFeedback = NotchFeedback()
+    private var shortcutWarning: String?
+    private var sessions: [UUID: WebSession] = [:]
+    private var statusItem: NSStatusItem?
+    private var settingsWindow: NSWindow?
+    private var pointerTimer: Timer?
+    private var hoverScreenFrame: NSRect?
+    private var hoverSince: TimeInterval?
+    private var leaveSince: TimeInterval?
+    private var waitingForPanelEntry = false
+    private var hoverBlocked = false
+    private var pointerWasDown = false
+    private var activeTrigger: NotchHoverRegion?
+    private var activeDisplay: CGDirectDisplayID?
+    private var observedScreenChanges: NSObjectProtocol?
+
+    init(store: ConfigurationStore = ConfigurationStore()) {
+        self.store = store
+        let frame = NSRect(x: 0, y: 0, width: ToolCardLayout.preferredDeckWidth(for: 1),
+                           height: ToolCardLayout.cardHeight + 2 * ToolCardLayout.padding)
+        panel = ToolPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                          backing: .buffered, defer: false)
+        content = PanelContent(frame: frame)
+        super.init()
+        panel.contentView = content
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.acceptsMouseMovedEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.onEscape = { [weak self] in self?.hidePanel() }
+
+        connect(content.addTools, to: #selector(openSettings))
+    }
+
+    @objc private func checkAppUpdate() { AppUpdate.shared.check() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppBrand.configureDockIcon()
+        configureMenus()
+        AppUpdate.shared.start()
+        checkPlugins()
+        Timer.scheduledTimer(withTimeInterval: 21600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkPlugins() }
+        }
+        hotKey.onPress = { [weak self] in self?.togglePanel() }
+        if !hotKey.apply(store.value.panel.shortcut) {
+            shortcutWarning = "快捷键注册失败，可能已被系统或其他应用占用。"
+        }
+        updatePolling()
+        observedScreenChanges = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screenConfigurationChanged() }
+        }
+    }
+
+    private var checkingPlugins = false
+    private var deferredInstall = false
+    private func checkPlugins() {
+        let sources = store.value.trackedSources
+        guard !checkingPlugins, !sources.isEmpty else { return }
+        checkingPlugins = true
+        Task {
+            defer {
+                checkingPlugins = false
+                if deferredInstall && settingsWindow == nil {
+                    deferredInstall = false
+                    checkPlugins()
+                }
+            }
+            for repo in sources {
+                guard store.value.trackedSources.contains(repo) else { continue }
+                let previous = store.value.snapshots[repo]?.checked
+                do {
+                    let listing = try await Catalog.resolve(repo)
+                    guard store.value.trackedSources.contains(repo),
+                          store.value.snapshots[repo]?.checked == previous else { continue }
+                    var state = store.value
+                    state.record(listing)
+                    store.update(state)
+                    NotificationCenter.default.post(name: .catalogChecked, object: listing)
+                    Task.detached(priority: .utility) { listing.saveCache() }
+                    guard state.tools.contains(where: { tool in
+                        guard let link = tool.origin else { return false }
+                        return link.repository == repo && link.subscribed && state.hasUpdate(link)
+                    }) else { continue }
+                    // Avoid replacing scripts underneath an open editor.
+                    if settingsWindow != nil { deferredInstall = true; continue }
+                    var ready = listing
+                    try await ready.prepareUpdates(state.tools)
+                    if settingsWindow != nil { deferredInstall = true; continue }
+                    var latest = store.value
+                    guard latest.trackedSources.contains(repo),
+                          latest.snapshots[repo] == state.snapshots[repo] else { continue }
+                    ready.apply(to: &latest)
+                    if latest.tools != store.value.tools { applyConfiguration(latest) }
+                    else { store.update(latest) }
+                } catch {
+                    // A failed source keeps its last successful snapshot.
+                    continue
+                }
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        pointerTimer?.invalidate()
+        hotKey.stop()
+        if let observedScreenChanges { NotificationCenter.default.removeObserver(observedScreenChanges) }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if settingsWindow != nil {
+            openSettings()
+        } else if !panel.isVisible {
+            togglePanel()
+        }
+        return false
+    }
+
+    private var statusFrame: NSRect? {
+        guard let button = statusItem?.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
+    private func displayID(_ screen: NSScreen) -> CGDirectDisplayID? {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
+    private func notchTrigger(_ screen: NSScreen) -> NotchHoverRegion? {
+        NotchHoverRegion(screen: screen.frame, topInset: screen.safeAreaInsets.top,
+                         left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea,
+                         allowFlatScreen: store.value.panel.hoverOnFlatScreens == true)
+    }
+
+    private func updatePolling() {
+        let active = panel.isVisible || hoverSince != nil
+        if !active && !store.value.panel.hoverEnabled {
+            pointerTimer?.invalidate()
+            pointerTimer = nil
+            return
+        }
+        let interval: TimeInterval = active ? 0.04 : 0.10
+        guard pointerTimer?.timeInterval != interval else { return }
+        pointerTimer?.invalidate()
+        let timer = Timer(timeInterval: interval, target: self, selector: #selector(pollPointer),
+                          userInfo: nil, repeats: true)
+        timer.tolerance = active ? 0.004 : 0.02
+        timer.fireDate = Date(timeIntervalSinceNow: interval)
+        pointerTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc private func pollPointer() {
+        defer { updatePolling() }
+        if !panel.isVisible && hoverSince == nil && !store.value.panel.hoverEnabled { return }
+        let point = NSEvent.mouseLocation
+        let time = ProcessInfo.processInfo.systemUptime
+        let isDown = NSEvent.pressedMouseButtons != 0
+        let didPress = isDown && !pointerWasDown
+        pointerWasDown = isDown
+        let preferences = store.value.panel
+
+        if panel.isVisible {
+            if panel.attachedSheet != nil {
+                leaveSince = nil
+                return
+            }
+            content.trackPointer(panel.mouseLocationOutsideOfEventStream)
+            if panel.frame.contains(point) {
+                waitingForPanelEntry = false
+                leaveSince = nil
+            } else if didPress && statusFrame?.contains(point) != true {
+                hidePanel()
+            } else if activeTrigger?.contains(point) == true || waitingForPanelEntry {
+                leaveSince = nil
+            } else if preferences.autoHide {
+                if leaveSince == nil { leaveSince = time }
+                if let leaveSince, time - leaveSince >= preferences.hideDelay { hidePanel() }
+            }
+            return
+        }
+
+        let pointerOverSettings = settingsWindow.map { $0.isVisible && $0.frame.contains(point) } ?? false
+        guard preferences.hoverEnabled, !pointerOverSettings,
+              let screen = NSScreen.screens.first(where: { notchTrigger($0)?.contains(point) == true }) else {
+            hoverBlocked = false
+            if hoverSince != nil { notchFeedback.cancel() }
+            hoverSince = nil
+            hoverScreenFrame = nil
+            return
+        }
+        guard !hoverBlocked, !isDown else {
+            if hoverSince != nil { notchFeedback.cancel() }
+            hoverSince = nil
+            return
+        }
+        if hoverScreenFrame != screen.frame || hoverSince == nil {
+            hoverScreenFrame = screen.frame
+            hoverSince = time
+            if let trigger = notchTrigger(screen) {
+                let lowerEdge = screen.frame.maxY - screen.safeAreaInsets.top
+                notchFeedback.begin(at: trigger.bounds, edgeY: lowerEdge, delay: preferences.hoverDelay)
+            }
+            prepareCards(on: screen)
+        }
+        if let hoverSince, time - hoverSince >= preferences.hoverDelay {
+            showPanel(on: screen, viaMenu: false)
+        }
+    }
+
+    private func screenConfigurationChanged() {
+        notchFeedback.cancel()
+        hoverSince = nil
+        guard panel.isVisible else { return }
+        if let screen = NSScreen.screens.first(where: { displayID($0) == activeDisplay }) {
+            position(on: screen)
+        } else {
+            if panel.attachedSheet == nil { hidePanel() }
+        }
+    }
+
+    private var copyFeedback: Task<Void, Never>?
+
+    @objc private func copyScriptPrompt() {
+        let copied = ScriptGenerationGuide.shared.copy()
+        guard let button = statusItem?.button else { return }
+        copyFeedback?.cancel()
+        let label = copied ? "提示词已复制，可粘贴给 AI" : "复制失败，请重试"
+        button.image = NSImage(systemSymbolName: copied ? "checkmark.circle.fill" : "exclamationmark.triangle", accessibilityDescription: label)
+        button.toolTip = label
+        copyFeedback = Task { @MainActor [weak button] in
+            do { try await Task.sleep(nanoseconds: 1_600_000_000) } catch { return }
+            button?.image = AppBrand.menuBarIcon()
+            button?.toolTip = "右键打开设置或复制 AI 脚本生成提示词"
+        }
+    }
+
+    @objc private func statusClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button {
+            let menu = NSMenu()
+            menu.addItem(withTitle: AppBrand.name + " " + AppBrand.version, action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(.separator())
+            menu.addItem(withTitle: panel.isVisible ? "收起面板" : "展开面板",
+                         action: #selector(togglePanel), keyEquivalent: "").target = self
+            let copy = menu.addItem(withTitle: "复制 AI 脚本生成提示词", action: #selector(copyScriptPrompt), keyEquivalent: "")
+            copy.target = self
+            copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+            copy.toolTip = "粘贴给 AI，补充目标网址和常用操作，即可生成工具卡脚本"
+            menu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: "").target = self
+            menu.addItem(withTitle: AppUpdate.shared.status.isEmpty ? "检查更新…" : AppUpdate.shared.status, action: #selector(checkAppUpdate), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)),
+                         keyEquivalent: "").target = NSApp
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+            return
+        }
+        togglePanel()
+    }
+
+    @objc private func togglePanel() {
+        if panel.isVisible {
+            hidePanel()
+        } else {
+            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+            if let screen = screen ?? NSScreen.main {
+                if hoverScreenFrame != screen.frame || hoverSince == nil { prepareCards(on: screen) }
+                showPanel(on: screen, viaMenu: true)
+                updatePolling()
+            }
+        }
+    }
+
+    private func showPanel(on screen: NSScreen, viaMenu: Bool) {
+        let enabled = store.value.tools.filter(\.enabled)
+        position(on: screen)
+        waitingForPanelEntry = viaMenu
+        leaveSince = nil
+        hoverSince = nil
+        content.beginEntrance(fast: store.value.panel.hoverDelay < 0.20)
+        panel.orderFrontRegardless()
+        for tool in enabled { content.updateStatus(for: tool.id) }
+        notchFeedback.end()
+    }
+
+    private func position(on screen: NSScreen) {
+        activeDisplay = displayID(screen)
+        activeTrigger = notchTrigger(screen)
+        let visible = screen.visibleFrame
+        let top = min(visible.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
+        let toolCount = store.value.tools.filter(\.enabled).count
+        let width = min(ToolCardLayout.preferredDeckWidth(for: toolCount), visible.width - 12)
+        let preferredHeight = (toolCount == 0 ? ToolCardLayout.emptyHeight : ToolCardLayout.cardHeight)
+            + 2 * ToolCardLayout.padding
+        let height = max(1, min(preferredHeight, top - visible.minY - 16).rounded(.down))
+        let center = activeTrigger?.bounds.midX ?? visible.midX
+        let left = max(visible.minX + 6, min(center - width / 2, visible.maxX - width - 6))
+        let frame = NSRect(x: left, y: top - height, width: width, height: height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    @objc private func hidePanel() {
+        guard panel.attachedSheet == nil else { return }
+        notchFeedback.cancel()
+        panel.orderOut(nil)
+        content.cancelEntrance()
+        hoverBlocked = true
+        hoverSince = nil
+        leaveSince = nil
+        waitingForPanelEntry = false
+    }
+
+    private func prepareCards(on screen: NSScreen) {
+        position(on: screen)
+        let enabled = store.value.tools.filter(\.enabled)
+        for tool in enabled where sessions[tool.id] == nil && tool.url != nil {
+            let session = WebSession(tool: tool)
+            let id = tool.id
+            session.onStatusChange = { [weak self] in self?.content.updateStatus(for: id) }
+            sessions[id] = session
+        }
+        content.present(enabled, sessions: sessions, transparency: store.value.panel.transparency)
+        for tool in enabled {
+            guard let session = sessions[tool.id], let url = tool.url else { continue }
+            session.refreshForPresentation(entryURL: url)
+        }
+    }
+
+    @objc private func openSettings() {
+        hidePanel()
+        if let settingsWindow {
+            presentSettings(settingsWindow)
+            return
+        }
+        let editor = SettingsView(configuration: store.value, shortcutWarning: shortcutWarning, onSave: { [weak self] draft in
+            self?.saveSettings(draft)
+        })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 890, height: 650),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.title = "\(AppBrand.name)设置"
+        window.contentView = NSHostingView(rootView: editor)
+        window.contentMinSize = NSSize(width: 760, height: 560)
+        window.center()
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        settingsWindow = window
+        presentSettings(window)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender !== settingsWindow || sender.attachedSheet == nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        settingsWindow = nil
+        if deferredInstall && !checkingPlugins {
+            deferredInstall = false
+            checkPlugins()
+        }
+        DispatchQueue.main.async { window.contentView = nil }
+    }
+
+    private func saveSettings(_ draft: Configuration) -> String? {
+        guard draft.panel.shortcut == store.value.panel.shortcut || hotKey.apply(draft.panel.shortcut) else {
+            return "快捷键注册失败，可能已被系统或其他应用占用。"
+        }
+        shortcutWarning = nil
+        applyConfiguration(draft)
+        return nil
+    }
+
+    private func applyConfiguration(_ draft: Configuration) {
+        let previous = Dictionary(uniqueKeysWithValues: store.value.tools.map { ($0.id, $0) })
+        let next = Dictionary(uniqueKeysWithValues: draft.tools.map { ($0.id, $0) })
+        for id in Array(sessions.keys) {
+            guard let old = previous[id], let new = next[id], new.enabled,
+                  old.address == new.address, old.scripts.filter(\.enabled) == new.scripts.filter(\.enabled) else {
+                sessions.removeValue(forKey: id)
+                continue
+            }
+        }
+        store.update(draft)
+        if panel.isVisible || hoverSince != nil { hidePanel() }
+        updatePolling()
+    }
+
+    private func presentSettings(_ window: NSWindow) {
+        // Let the status menu finish tracking before requesting keyboard focus.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.settingsWindow === window else { return }
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
+                window.center()
+            }
+            self.activateForSettings()
+            window.makeKeyAndOrderFront(nil)
+            window.attachedSheet?.makeKey()
+        }
+    }
+
+    private func activateForSettings() {
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    private func connect(_ button: NSButton, to action: Selector) {
+        button.target = self
+        button.action = action
+    }
+
+    private func configureMenus() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = AppBrand.menuBarIcon()
+            button.toolTip = "右键打开设置或复制 AI 脚本生成提示词"
+            connect(button, to: #selector(statusClicked))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        statusItem = item
+
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        for (title, action, key) in [
+            ("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")
+        ] {
+            editMenu.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+}
+
+@main
+struct SpicyDog {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let delegate = ToolApp(store: ConfigurationStore())
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
