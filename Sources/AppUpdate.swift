@@ -37,11 +37,17 @@ final class AppUpdate: ObservableObject {
 struct UpdateControls: View {
     @ObservedObject private var updater = AppUpdate.shared
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Button("检查更新…") { updater.check() }.disabled(!updater.canCheck)
+        Section("应用更新") {
+            LabeledContent {
+                Button("检查更新…") { updater.check() }
+                    .disabled(!updater.canCheck)
+            } label: {
+                Text("当前版本")
+                Text(AppBrand.version)
+            }
             Toggle("自动检查更新", isOn: Binding(
                 get: { updater.automatic }, set: { updater.setAutomatic($0) }
-            )).toggleStyle(.checkbox)
-        }.font(.callout).padding(.bottom, 16)
+            ))
+        }
     }
 }

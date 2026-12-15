@@ -60,6 +60,7 @@ def verify(info, tag):
     channel = ET.parse(feed).find('channel')
     item = channel.find('item')
     enc = item.find('enclosure')
+    require(item.findtext('description') == os.environ['SPICYDOG_NOTES'], '应用内更新说明与发布说明不一致。')
     require(channel.findtext(ns+'bundleIdentifier') == info['CFBundleIdentifier'] and
             item.findtext(ns+'version') == info['CFBundleVersion'] and
             item.findtext(ns+'shortVersionString') == tag[1:] and
@@ -84,6 +85,17 @@ def sync_main(git, commit, new_tag=None):
     print('已核对 GitHub main、README 和截图', commit[:7], origin+'#readme', flush=True)
 
 
+def release_notes(version):
+    override = os.getenv('SPICYDOG_NOTES', '').strip()
+    if override:
+        return override
+    sections = re.split(r'^##[ \t]+', Path('CHANGELOG.md').read_text(), flags=re.M)
+    matches = [body.strip() for title, _, body in
+               (section.partition('\n') for section in sections[1:]) if title.strip() == version]
+    require(len(matches) == 1 and matches[0], '请在 CHANGELOG.md 中填写唯一的 ## ' + version + ' 更新说明。')
+    return matches[0]
+
+
 def publish():
     commit = output('git', 'rev-parse', 'HEAD')
     clean(commit)
@@ -96,7 +108,8 @@ def publish():
             '仓库或更新地址不匹配。')
     identities = output('git','log','--format=%an <%ae>%n%cn <%ce>',commit).splitlines()
     require(set(identities) == {'SpicyDog <release@spicydog.invalid>'}, '提交身份发生变化，请先复核隐私。')
-    notes = os.getenv('SPICYDOG_NOTES', '').strip()
+    notes = release_notes(tag[1:])
+    os.environ['SPICYDOG_NOTES'] = notes
     print('SpicyDog', tag, build, commit, flush=True)
     local = sys.argv[1:] == ['--check']
     git = ['git','-c','credential.helper=','-c','credential.helper=!gh auth git-credential']
@@ -157,7 +170,7 @@ def publish():
         sync_main(git, commit, ref)
     if not existing:
         existing = api('releases','-f','tag_name='+tag,'-f','target_commitish='+target,
-                       '-f','name=SpicyDog '+tag,'-f','body='+(notes or '辣狗 '+tag)+
+                       '-f','name=SpicyDog '+tag,'-f','body='+notes+
                        '\n\nmacOS 13+ · '+os.uname().machine+' · 本地临时签名，未经 Apple 公证。',
                        '-F','draft=true')
     endpoint = 'releases/' + str(existing['id'])

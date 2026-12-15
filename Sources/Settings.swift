@@ -145,7 +145,6 @@ struct SettingsView: View {
                 .accessibilityAddTraits(section == item ? .isSelected : [])
             }
             Spacer()
-            UpdateControls()
         }
         .padding(.horizontal, 12).padding(.top, 22)
         .frame(width: 171)
@@ -200,6 +199,7 @@ struct SettingsView: View {
                     .environment(\.colorScheme, .light)
                 }.frame(height: 76).clipShape(RoundedRectangle(cornerRadius: 12))
             }
+            UpdateControls()
         }.formStyle(.grouped).toggleStyle(.switch)
     }
 
