@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>33</string>
+	<string>34</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>MDItemKeywords</key>
@@ -29,7 +29,21 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
-	<key>UpdatePublicKey</key>
+	<key>SUFeedURL</key>
+	<string>https://github.com/nimingzhang/spicydog/releases/latest/download/appcast.xml</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SUPublicEDKey</key>
 	<string>qGRGC3IG9PTYQ2g2e+zvRuyXty/jsU0FPBMRsEjY7Yk=</string>
 </dict>
 </plist>

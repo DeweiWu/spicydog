@@ -16,6 +16,7 @@ if ! mkdir "$stage"; then
 fi
 trap 'rm -rf -- "$stage"' EXIT
 
+bash Packaging/sparkle.sh
 icon_file=$(plutil -extract CFBundleIconFile raw Info.plist)
 [[ "$app_name" != */* && -n "$app_name" ]] || exit 1
 rm -rf -- "$app"
@@ -24,9 +25,12 @@ mkdir -p "$app/Contents/Resources"
 cp -X "Resources/$icon_file" Resources/SpicyDogMark.png "$app/Contents/Resources/"
 cp -X Resources/HN.user.js Resources/HN-preview.webp "$app/Contents/Resources/"
 cp -X Info.plist "$app/Contents/Info.plist"
-swiftc -target "$(uname -m)-apple-macosx13.0" -module-cache-path build/module-cache -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/$executable"
+mkdir -p "$app/Contents/Frameworks"
+ditto --noextattr build/sparkle/Sparkle.framework "$app/Contents/Frameworks/Sparkle.framework"
+cp -X build/sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE.txt"
+swiftc -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -target "$(uname -m)-apple-macosx13.0" -module-cache-path build/module-cache -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/$executable"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 
 mkdir "$stage/volume"
 ditto "$app" "$stage/volume/$app_name.app"
@@ -37,7 +41,7 @@ codesign --verify --strict "$display_app"
 swift -module-cache-path build/module-cache Packaging/FinderIcon.swift "$display_app" "Resources/$icon_file"
 GetFileInfo -a "$display_app" | grep -q C
 test -s "$display_app/"$'Icon\r/..namedfork/rsrc'
-diff -qr "$app/Contents" "$display_app/Contents"
+diff -qr --no-dereference "$app/Contents" "$display_app/Contents"
 codesign --verify "$display_app"
 ln -s /Applications "$stage/volume/Applications"
 # Embed the mounted volume icon and preserve the Finder custom-icon bit.
@@ -67,11 +71,10 @@ test -s "$staged_dmg/..namedfork/rsrc"
 hdiutil verify -quiet "$staged_dmg"
 key="${SPICYDOG_SIGNING_KEY:-$release_dir/.spicydog-signing/release.key}"
 if [[ -f "$key" ]]; then
-    swift -module-cache-path build/module-cache Packaging/Sign.swift sign "$key" "$staged_dmg" "${SPICYDOG_NOTES:-}" > "$stage/update.json"
-    python3 -m json.tool "$stage/update.json" >/dev/null
-    mv -f "$stage/update.json" build/update.json
+    bash Packaging/appcast.sh "$key" "$staged_dmg" "$stage"
+    mv -f "$stage/feed/appcast.xml" build/appcast.xml
 else
-    rm -f build/update.json
+    rm -f build/appcast.xml
     echo '未提供发布密钥，仅生成本地安装包。' >&2
 fi
 mv -f "$staged_dmg" "$dmg"

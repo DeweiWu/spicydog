@@ -5,21 +5,6 @@ import CryptoKit
 @main
 struct RepositoryTests {
     static func main() async throws {
-        let signing = Curve25519.Signing.PrivateKey()
-        let bytes = Data("demo".utf8)
-        let release = AppRelease(version: "0.2.1", notes: "", build: 34, sha256: Data(SHA256.hash(data: bytes)))
-        let payload = try JSONEncoder().encode(release)
-        let signed = try JSONEncoder().encode(AppRelease.Envelope(payload: payload, signature: signing.signature(for: payload)))
-        let verified = try AppRelease.verified(signed, key: signing.publicKey.rawRepresentation)
-        precondition(verified.isNewer(than: 33) && !verified.isNewer(than: 34) && !verified.isNewer(than: 35))
-        precondition((try? AppRelease.verified(signed, key: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)) == nil)
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: image) }
-        try bytes.write(to: image)
-        try verified.verifyImage(image)
-        try Data("changed".utf8).write(to: image)
-        precondition((try? verified.verifyImage(image)) == nil)
-        print("Update signature, digest and version checks passed")
         var colors = Configuration()
         let legacyTools = try JSONSerialization.jsonObject(with: JSONEncoder().encode([WebTool(), WebTool()]))
         let legacyColors = try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: ["tools": legacyTools]))

@@ -17,7 +17,8 @@ sed 's/console.log.*/const =/' "$tmp/repo/example.user.js" > "$tmp/repo/broken.u
 git -C "$tmp/repo" add .
 git -C "$tmp/repo" -c user.name=Test -c user.email=test@example.org -c commit.gpgsign=false commit -qm example
 git clone -q --bare "$tmp/repo" "$tmp/bare"
-swiftc -module-cache-path build/module-cache $(find Sources -name '*.swift' ! -name App.swift) Tests/RepositoryTests.swift -o "$tmp/check"
+bash Packaging/sparkle.sh
+swiftc -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker "$PWD/build/sparkle" -module-cache-path build/module-cache $(find Sources -name '*.swift' ! -name App.swift) Tests/RepositoryTests.swift -o "$tmp/check"
 for cert in one two; do
     openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/$cert.key" -outform DER -out "$tmp/$cert" -days 1 -subj /CN=localhost 2>/dev/null
 done

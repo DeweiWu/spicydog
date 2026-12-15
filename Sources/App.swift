@@ -264,7 +264,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
             copy.toolTip = "粘贴给 AI，补充目标网址和常用操作，即可生成工具卡脚本"
             menu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: "").target = self
-            menu.addItem(withTitle: AppUpdate.shared.status.isEmpty ? "检查更新…" : AppUpdate.shared.status, action: #selector(checkAppUpdate), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "检查更新…", action: #selector(checkAppUpdate), keyEquivalent: "").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)),
                          keyEquivalent: "").target = NSApp
