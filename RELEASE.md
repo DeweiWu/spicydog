@@ -8,7 +8,15 @@
 
 发布使用仓库外的 32 字节 Ed25519 原始私钥，默认路径为 ../.spicydog-signing/release.key，也可以设置 SPICYDOG_SIGNING_KEY。签名脚本将其编码后通过标准输入传给 Sparkle。请离线备份私钥，禁止上传。没有私钥时仅生成本地安装包。独立分发前请替换应用标识、SUFeedURL 和 SUPublicEDKey。
 
-## 发布步骤
+## 一键发布
+
+双击仓库根目录的 deploy.command，或在仓库中运行 ./deploy.command。首次运行如缺少 gh，会通过 Homebrew 安装 GitHub CLI，并在需要时打开 GitHub 登录。使用有目标仓库写权限的账号。无需手工填写密钥或令牌。
+
+每次先修改 Info.plist 的版本号与构建号，复核并提交源码到 main。可设置 SPICYDOG_NOTES 作为公开更新说明。运行 ./deploy.command --check 可仅运行测试、打包并验签。正式执行会复用同一提交和说明对应的已校验产物。
+
+脚本使用原子推送提交 main 和轻量标签，创建草稿并检查两份资产的 SHA-256，随后设为 Latest。失败后在同一提交重试。不会强推或覆盖已发布版本。若已有草稿资产与本地产物不同，先在 GitHub 核对草稿。当前发布使用临时签名，适合明确接受未公证安装包的用户。
+
+## 手动发布步骤
 
 1. 提升 Info.plist 中的 CFBundleVersion 和三段版本号。运行 bash Tests/repository.sh。
 2. 可用 SPICYDOG_NOTES 设置 Markdown 更新说明。运行 bash build.sh，确认生成了新清单。当前脚本仅针对构建机器架构，采用本地临时签名。公开分发前请完成 Developer ID 签名与公证，并在最终 DMG 确定后生成清单。修改 DMG 或 XML 都会导致签名失效。
