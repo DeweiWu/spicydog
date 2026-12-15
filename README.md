@@ -1,93 +1,59 @@
-<p align="center">
-  <img src="Resources/SpicyDogMark.png" width="104" alt="辣狗">
-</p>
-
+<p align="center"><img src="Resources/SpicyDogMark.png" width="88" alt="辣狗"></p>
 <h1 align="center">辣狗 · SpicyDog</h1>
+<p align="center"><strong>简体中文 · <a href="./README.en.md">English</a></strong></p>
 
-<p align="center"><strong>把常看的网页，放到 Mac 的刘海下面。</strong></p>
+<p align="center"><strong>把常用网页变成 Mac 刘海下的工具卡。</strong><br>
+鼠标移到刘海处，日程、待办和热榜并排展开。移开后自动收起。</p>
 <p align="center">
-  <a href="https://github.com/nimingzhang/spicydog/releases/latest/download/SpicyDog.dmg"><strong>下载 macOS 版 ↓</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/nimingzhang/spicydog/releases">版本记录</a>
-  &nbsp; · &nbsp; <a href="docs/scripts.md">脚本指南</a>
-</p>
-<p align="center"><sub>Apple 芯片 · macOS 13 或更高版本 · 支持无刘海屏幕</sub></p>
-
-只想看一眼下一场会议几点开始，却要切到浏览器、找到日历标签页，再切回正在写的文档？
-
-辣狗把常用网页放进一张张**工具卡**。鼠标移到屏幕顶部，日程、待办和热榜就并排展开。看完移开鼠标，面板自动收起，接着写刚才那句话。
-
-<p align="center">
-  <img src="docs/panel.png" width="960" alt="刘海下方并排展开热榜、日程和待办，鼠标悬停在日程卡上时显示返回、首页和刷新按钮">
-  <br>
-  <sub>面板展开效果 · 热榜使用内置脚本，日程与待办为自定义网页示例。图中均为演示数据。</sub>
+  <a href="https://github.com/nimingzhang/spicydog/releases/latest/download/SpicyDog.dmg"><strong>下载 SpicyDog.dmg ↓</strong></a> ·
+  <a href="https://github.com/nimingzhang/spicydog/releases">版本记录</a> ·
+  <a href="plugins/">脚本库</a><br>
+  <sub>Apple 芯片 · macOS 13 及以上 · 无刘海也可通过菜单栏或快捷键展开</sub>
 </p>
 
-## 网页是怎么变成工具卡的？
+![辣狗面板展开效果，热榜、日程和待办三张卡片并排显示](docs/panel.png)
 
-**填网址就能用。** 每张卡片里都有一个小浏览器，打开的是网站本身。比如把日历网址填进去，登录后就能在卡片里查看日程。
+<sub>图中为演示数据。热榜是内置示例，日程和待办是自定义卡片。</sub>
 
-**想只看重点，可以让 AI 写一段 JavaScript（JS）脚本。** 比如日历原本显示整个月，你只想看今天接下来的三场会议。脚本可以把网页上已有的会议时间和标题排成三行，隐藏月历和侧栏。这个布局只在辣狗里生效，用浏览器打开原网站时，页面依然照旧。
+## 添加第一张卡片
 
-第一次用，建议先装下面的热榜示例，体验一下脚本整理后的效果。[直接看如何让 AI 写脚本 ↓](#用-ai-做一张自己的工具卡)
+打开 DMG，把「辣狗」拖入「应用程序」并启动。右键点击菜单栏的辣狗图标，选择「工具设置…」。
 
-## 先试试 Hacker News 热榜
-
-1. 打开下载的 `SpicyDog.dmg`，把「辣狗」拖进「应用程序」并启动。
-2. 右键点击菜单栏的辣狗图标，选择「工具设置…」→「插件仓库」，在「内置示例」中点击「安装示例」。
-3. 把鼠标移到刘海处，或左键点击菜单栏图标，即可浏览文章标题、得分和评论数。
-
-<p align="center">
-  <img src="docs/plugins.png" width="820" alt="插件仓库的内置示例区域，Hacker News 热榜旁有安装示例按钮">
-</p>
-
-**没有刘海？** 在「通用」里开启「在无刘海屏幕顶部中央也能展开」，或设置一个面板快捷键。展开速度、自动收起和背景透明度也在这里调整。
-
-## 换成你每天都用的网页
-
-**直接添加网址。** 在「工具卡」里点「添加工具卡」，填入「打开网址」并保存。无需写脚本。拖动列表调整顺序，也可以给每张卡选一个底边颜色。
-
-<p align="center">
-  <img src="docs/tools.png" width="820" alt="辣狗的工具卡设置，可调整网页顺序、开关和适配脚本">
-</p>
-
-## 用 AI 做一张自己的工具卡
-
-不需要先学 JavaScript。告诉 AI 你打开网页时最想看什么、什么可以隐藏、点击后希望发生什么。以刚才的热榜为例，试着做一张只显示前五条新闻的卡片。
-
-1. **复制辣狗的脚本要求。** 打开「工具设置…」→「工具卡」，在底部「卡片适配指南」点「复制给 AI」。把内容粘贴到你常用的 AI 对话框中。
-2. **补上你的需求。** 把下面这段接在刚才的提示词后面，一起发给 AI。换网站时，改掉网址、内容和点击方式即可。
-
-   ```text
-   请为 https://news.ycombinator.com/ 写一份完整的辣狗 JS 脚本。
-   我只想看首页前 5 条新闻，每条显示排名、标题和评论数。
-   隐藏导航栏和其他内容，标题太长就换行。
-   点击标题时用默认浏览器打开原文，卡片保留在热榜。
-   只调整页面显示，不自动提交表单，也不要向其他网站发送数据。
-   如果无法确认网页结构，请先告诉我需要补充什么。
-   ```
-
-3. **粘贴并试用。** 只复制 AI 返回的完整代码，保留开头的 `// ==UserScript==`，不用复制代码框外的说明。点击「添加工具卡」→「添加脚本」→「粘贴脚本」，核对「打开网址」，给卡片取名「热榜前五」，保存后展开面板。
-
-想再改一改？把看到的效果告诉 AI，比如「第 5 条要滚动才能看到，请缩小行距，保留标题字号」。拿到新代码后，在「编辑脚本」里替换原代码。想恢复原网页，关闭「启用脚本」并保存即可。
-
-> **隐私提醒**　「复制给 AI」只复制适配指南和模板，不包含当前网址或自定义脚本。请勿把密码、登录凭证或未脱敏的页面内容发给 AI。脚本能读取匹配页面的内容，建议先在公开网页上试用。
-
-已有脚本？在「插件仓库」粘贴可信的仓库地址或 `.user.js` 直链，点「预览」后安装。也可以[查看内置热榜脚本](plugins/HN.user.js)或阅读[脚本指南](docs/scripts.md)。
+- **添加常用网页**　进入「工具卡」→「添加工具卡」，在「打开网址」填入链接，点击「添加」。
+- **试用内置热榜**　进入「插件仓库」，点击 Hacker News 热榜旁的「安装示例」。
 
 <details>
-<summary>安装、更新与旧版迁移</summary>
+<summary>查看工具卡和插件仓库截图</summary>
 
-当前预编译版使用本地临时签名，未经 Apple 公证，首次打开时 macOS 可能提示无法验证开发者。
-
-从旧标识版本迁移时，请先退出旧版，手动安装新版并重新配置工具卡和订阅。从 0.2.0（构建 34）开始，应用通过 Sparkle 检查更新。右键点击菜单栏图标，选择「检查更新…」即可手动检查。
+![添加和管理工具卡](docs/tools.png)
+![安装 Hacker News 热榜示例](docs/plugins.png)
 
 </details>
+
+## 用 AI 定制工具卡
+
+让 AI 写一段 JavaScript 脚本，只保留你关心的信息和操作。比如，让日历卡片只显示今天的会议。
+
+> [!WARNING]
+> **脚本安全与隐私**
+>
+> **脚本能读取匹配页面的内容，请只运行可信脚本。不要向 AI 提供登录凭证或未脱敏的数据。**
+
+1. 在「工具卡」底部点击「复制给 AI」，把指南粘贴到 AI 对话框，再写上你的需求。
+
+   > 请为 https://news.ycombinator.com/ 生成完整的辣狗 UserScript。只显示前 5 条新闻的排名、标题和评论数。点击标题用默认浏览器打开原文，卡片停留在热榜。
+
+2. 复制 AI 返回的完整代码，依次点击「添加工具卡」→「添加脚本」→「粘贴脚本」，核对网址后点击「添加」。
+
+要恢复原网页，关闭「启用脚本」并保存。
+
+[热榜源码](plugins/HN.user.js) · [脚本开发指南](docs/scripts.md) · [提交脚本 PR](plugins/README.md)
 
 <details>
 <summary>从源码构建</summary>
 
-安装 Apple Command Line Tools 和 Python 3，在仓库根目录运行 `./build.sh`。首次构建会下载并校验 Sparkle。安装包输出到上一级目录的 `SpicyDog.dmg`。如需构建后尝试安装，运行 `./update.command`。
+安装 Apple Command Line Tools 和 Python 3，在仓库根目录运行 `./build.sh`。首次构建会下载并校验 Sparkle，安装包输出到 `../SpicyDog.dmg`。运行 `./update.command` 可在构建后尝试安装。
 
-[工具卡脚本开发](docs/scripts.md) · [构建与发布](RELEASE.md)
+[构建与发布](RELEASE.md)
 
 </details>
