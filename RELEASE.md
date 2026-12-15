@@ -12,7 +12,9 @@
 
 双击仓库根目录的 deploy.command，或在仓库中运行 ./deploy.command。首次运行如缺少 gh，会通过 Homebrew 安装 GitHub CLI，并在需要时打开 GitHub 登录。使用有目标仓库写权限的账号。无需手工填写密钥或令牌。
 
-每次先修改 Info.plist 的版本号与构建号，复核并提交源码到 main。可设置 SPICYDOG_NOTES 作为公开更新说明。运行 ./deploy.command --check 可仅运行测试、打包并验签。正式执行会复用同一提交和说明对应的已校验产物。
+先复核改动并提交到 main。若当前版本已正式发布，直接运行 ./deploy.command 只同步 main，不重新构建、不移动标签、不修改 Release。远端分支出现分叉时推送会停止。
+
+发布新版本时，先递增 Info.plist 的版本号与构建号并提交。可设置 SPICYDOG_NOTES 作为公开更新说明。运行 ./deploy.command --check 可仅运行测试、打包并验签。正式执行会复用同一提交和说明对应的已校验产物。
 
 脚本使用原子推送提交 main 和轻量标签，创建草稿并检查两份资产的 SHA-256，随后设为 Latest。失败后在同一提交重试。不会强推或覆盖已发布版本。若已有草稿资产与本地产物不同，先在 GitHub 核对草稿。当前发布使用临时签名，适合明确接受未公证安装包的用户。
 

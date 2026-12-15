@@ -91,13 +91,18 @@ def publish():
     if not local:
         require(api('')['permissions']['push'], '当前账号没有推送权限。')
         refs = {line.split()[1]:line.split()[0] for line in
-                output(*git,'ls-remote',origin+'.git',ref,'refs/heads/main').splitlines()}
-        require(refs.get(ref, commit) == commit, '远端标签已指向其他提交。')
+                output(*git,'ls-remote',origin+'.git',ref,ref+'^{}','refs/heads/main').splitlines()}
+        tagged = refs.get(ref+'^{}', refs.get(ref))
         existing = release_for(tag)
         if existing and not existing['draft']:
-            require(refs.get(ref) == commit, '发布标签与本地提交不一致。')
-            print('此版本已发布，未覆盖。', existing['html_url'])
+            require(tagged and subprocess.run(
+                ['git','merge-base','--is-ancestor',tagged,commit]).returncode == 0,
+                '已发布标签缺失或不在当前分支历史中，停止推送。')
+            clean(commit)
+            run(*git,'push',origin+'.git',commit+':refs/heads/main')
+            print('main 已同步，保留已发布的标签和安装包。', existing['html_url'])
             return
+        require(tagged is None or tagged == commit, '远端标签已指向其他提交。')
         if existing:
             require(existing['target_commitish'] == commit, '草稿不属于当前提交。')
         latest = output('gh','release','list','-R',repo,'--exclude-drafts','--exclude-pre-releases',
