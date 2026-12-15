@@ -5,6 +5,18 @@ import CryptoKit
 @main
 struct RepositoryTests {
     static func main() async throws {
+        func response(_ fields: String, status: Int = 200) -> Data {
+            Data("HTTP/1.0 \(status) Test\r\n\(fields)\r\n\r\nabc".utf8)
+        }
+        let valid = response("Content-Length: 3")
+        let payload = try PinnedRepository.body(valid, limit: 3)
+        precondition(payload == Data("abc".utf8))
+        precondition((try? PinnedRepository.body(valid, limit: 2)) == nil)
+        for invalid in [response("Content-Length: 3", status: 302), response("Content-Length: 4"),
+                        response("Content-Length: 3\r\nContent-Type: text/html"),
+                        response("Content-Length: 3\r\nTransfer-Encoding: chunked")] {
+            precondition((try? PinnedRepository.body(invalid, limit: 20)) == nil)
+        }
         var colors = Configuration()
         let legacyTools = try JSONSerialization.jsonObject(with: JSONEncoder().encode([WebTool(), WebTool()]))
         let legacyColors = try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: ["tools": legacyTools]))

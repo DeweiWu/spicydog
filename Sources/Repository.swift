@@ -232,6 +232,10 @@ struct RepositoryTrust: LocalizedError {
     var key: String { "RepoPin." + endpoint }
     var errorDescription: String? { previous == nil ? "需要确认插件源的服务器证书。" : "插件源证书已变更，已暂停下载。" }
 
+    static func fingerprint(_ leaf: SecCertificate) -> String {
+        SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+    }
+
     func remember() {
         UserDefaults.standard.set(digest, forKey: key)
     }
@@ -264,7 +268,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         if trusted && pin == nil { completionHandler(.performDefaultHandling, nil); return }
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
               let leaf = chain.first else { completionHandler(.cancelAuthenticationChallenge, nil); return }
-        let hash = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+        let hash = RepositoryTrust.fingerprint(leaf)
         guard pin == hash else {
             lock.withLock { rejected = RepositoryTrust(endpoint: endpoint, digest: hash, previous: pin) }
             completionHandler(.cancelAuthenticationChallenge, nil)
@@ -335,6 +339,10 @@ extension Catalog {
                 if let pending = delegate.pending { throw pending }
                 let failure = error as NSError
                 if failure.domain == NSURLErrorDomain && ((-1206 ... -1200).contains(failure.code) || failure.code == -1022) {
+                    if let host = target.host?.lowercased(),
+                       UserDefaults.standard.string(forKey: "RepoPin." + host + ":" + String(target.port ?? 443)) != nil {
+                        return try await PinnedRepository.fetch(target, limit: limit)
+                    }
                     let phase = delegate.didReceiveCertificate ? "已收到服务器证书，TLS 验证未完成" : "尚未收到证书，TLS 握手失败，请检查端口是否启用 HTTPS 及代理设置"
                     let detail = failure.userInfo["_kCFStreamErrorCodeKey"].map { " / " + String(describing: $0) } ?? ""
                     throw Failure(message: "\(target.host ?? "") · \(phase)（\(failure.code)\(detail)）")
