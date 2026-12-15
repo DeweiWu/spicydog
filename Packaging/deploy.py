@@ -70,6 +70,20 @@ def verify(info, tag):
         image, enc.attrib[ns+'edSignature'])
 
 
+def sync_main(git, commit, new_tag=None):
+    clean(commit)
+    specs = [commit+':refs/heads/main']
+    if new_tag:
+        specs.append(commit+':'+new_tag)
+    run(*git,'push','--atomic','origin',*specs)
+    remote = output(*git,'ls-remote','origin','refs/heads/main').split()
+    require(remote and remote[0] == commit, '推送后远端 main 与本地提交不一致。')
+    for path in ('README.md','docs/tools.png','docs/plugins.png'):
+        require(api('contents/'+path+'?ref='+commit)['sha'] == output('git','rev-parse',commit+':'+path),
+                '远端文件核验失败 '+path)
+    print('已核对 GitHub main、README 和截图', commit[:7], origin+'#readme', flush=True)
+
+
 def publish():
     commit = output('git', 'rev-parse', 'HEAD')
     clean(commit)
@@ -88,23 +102,30 @@ def publish():
     git = ['git','-c','credential.helper=','-c','credential.helper=!gh auth git-credential']
     ref = 'refs/tags/' + tag
     existing = None
+    tagged = None
+    target = commit
     if not local:
         require(api('')['permissions']['push'], '当前账号没有推送权限。')
         refs = {line.split()[1]:line.split()[0] for line in
                 output(*git,'ls-remote',origin+'.git',ref,ref+'^{}','refs/heads/main').splitlines()}
         tagged = refs.get(ref+'^{}', refs.get(ref))
+        if tagged:
+            require(subprocess.run(['git','merge-base','--is-ancestor',tagged,commit]).returncode == 0,
+                    '远端版本标签不属于当前分支历史，停止推送。')
+            sync_main(git, commit)
+            target = tagged
         existing = release_for(tag)
         if existing and not existing['draft']:
-            require(tagged and subprocess.run(
-                ['git','merge-base','--is-ancestor',tagged,commit]).returncode == 0,
-                '已发布标签缺失或不在当前分支历史中，停止推送。')
-            clean(commit)
-            run(*git,'push',origin+'.git',commit+':refs/heads/main')
-            print('main 已同步，保留已发布的标签和安装包。', existing['html_url'])
+            require(tagged, '已发布版本缺少标签。')
+            print('保留已发布的标签和安装包。', existing['html_url'])
             return
-        require(tagged is None or tagged == commit, '远端标签已指向其他提交。')
         if existing:
-            require(existing['target_commitish'] == commit, '草稿不属于当前提交。')
+            require(existing['target_commitish'] == target, '草稿不属于当前发布提交。')
+        if target != commit:
+            changed = output('git','diff','--name-only',target,commit).splitlines()
+            require(all(f.startswith('docs/') or f in ('README.md','RELEASE.md','Packaging/deploy.py','deploy.command')
+                        for f in changed), '代码已同步，应用源码有变化，请使用新版本号发布。')
+            print('正在恢复未完成的发布', tag, target[:7], flush=True)
         latest = output('gh','release','list','-R',repo,'--exclude-drafts','--exclude-pre-releases',
                         '--json','isLatest,tagName','--jq','.[] | select(.isLatest) | .tagName')
         if latest:
@@ -116,10 +137,11 @@ def publish():
                 old = output('gh','release','download',latest,'-R',repo,'-p',feed.name,'-O','-')
                 require(build > int(ET.fromstring(old).findtext('channel/item/'+ns+'version')),
                         '请递增 CFBundleVersion。')
-    state = {'commit':commit,'notes':hashlib.sha256(notes.encode()).hexdigest()}
+    state = {'commit':target,'notes':hashlib.sha256(notes.encode()).hexdigest()}
     cached = json.loads(stamp.read_text()) if stamp.exists() else {}
     if local or cached.get('state') != state or not all(
             p.exists() and cached.get(p.name)==digest(p) for p in assets):
+        require(target == commit, '代码已同步，原标签的构建缓存不匹配，未修改发布资产。')
         require(not existing or not existing['assets'], '草稿已有资产且本地构建发生变化，请先核对。')
         run('bash','Tests/repository.sh')
         run('bash','build.sh')
@@ -131,9 +153,10 @@ def publish():
     if local:
         print('预检通过，未推送。')
         return
-    run(*git,'push','--atomic',origin+'.git',commit+':refs/heads/main',commit+':'+ref)
+    if not tagged:
+        sync_main(git, commit, ref)
     if not existing:
-        existing = api('releases','-f','tag_name='+tag,'-f','target_commitish='+commit,
+        existing = api('releases','-f','tag_name='+tag,'-f','target_commitish='+target,
                        '-f','name=SpicyDog '+tag,'-f','body='+(notes or '辣狗 '+tag)+
                        '\n\nmacOS 13+ · '+os.uname().machine+' · 本地临时签名，未经 Apple 公证。',
                        '-F','draft=true')
