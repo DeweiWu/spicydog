@@ -20,10 +20,28 @@ struct RepositoryTests {
         let oldPanel = try JSONDecoder().decode(PanelPreferences.self, from:
             Data(#"{"hoverEnabled":true,"hoverDelay":0.15,"autoHide":true,"hideDelay":0.5}"#.utf8))
         precondition(oldPanel.dimDesktop ?? true)
+        precondition(oldPanel.notchMascot ?? true)
+        precondition(oldPanel.showMenuBarIcon ?? true)
+        for origin in [CGFloat(-1920), 0, 1440] {
+            for inset in [CGFloat(28), 32, 38] {
+                let notchFrame = CGRect(x: origin + 590, y: 900 - inset, width: 180, height: inset)
+                let mascot = MascotLayout(notch: notchFrame)
+                precondition(mascot.windowFrame.maxY == notchFrame.maxY && mascot.band.minY == notchFrame.minY)
+                precondition(mascot.band.maxX == notchFrame.minX && mascot.band.width <= 48)
+                precondition(abs(mascot.band.width - min(72, ceil(inset * 2.1)) * 2 / 3) <= 1)
+                precondition(mascot.outline.minX == mascot.band.minX && mascot.outline.maxX == notchFrame.maxX)
+                precondition(mascot.outline.height == inset)
+                precondition(mascot.windowFrame.contains(mascot.band))
+            }
+        }
+        precondition([0, 7, 12, 99, 100].map(MascotLayout.label) == ["0", "7", "12", "99", "99+"])
         var disabled = oldPanel
+        disabled.showMenuBarIcon = false
+        disabled.notchMascot = false
         disabled.dimDesktop = false
         let savedPanel = try JSONDecoder().decode(PanelPreferences.self, from: JSONEncoder().encode(disabled))
-        precondition(savedPanel.dimDesktop == false)
+        precondition(savedPanel.showMenuBarIcon == false)
+        precondition(savedPanel.dimDesktop == false && savedPanel.notchMascot == false)
         for width in [CGFloat(480), 800, 1024, 1280, 2048] {
             for height in [CGFloat(420), 720, 790, 920, 1300] {
                 for count in 1...32 {

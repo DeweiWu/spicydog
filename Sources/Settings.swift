@@ -202,6 +202,11 @@ struct SettingsView: View {
                             get: { draft.panel.hoverOnFlatScreens == true },
                             set: { config.wrappedValue.panel.hoverOnFlatScreens = $0 }))
                     }
+                    Toggle(isOn: Binding(get: { draft.panel.notchMascot ?? true },
+                                         set: { config.wrappedValue.panel.notchMascot = $0 })) {
+                        Label("刘海探头 · 实验", systemImage: "pawprint.fill")
+                        Text("辣狗从刘海左侧探头，鼻子上的数字表示已启用的卡片数。仅适用于刘海屏。")
+                    }
                     speed("展开速度", config.panel.hoverDelay, [0.15, 0.25, 0.65])
                 }
                 Toggle("鼠标移开后自动收起", isOn: config.panel.autoHide)
@@ -210,6 +215,10 @@ struct SettingsView: View {
                 }
             }
             SwiftUI.Section("外观") {
+                Toggle("显示菜单栏图标", isOn: Binding(
+                    get: { draft.panel.showMenuBarIcon ?? true },
+                    set: { config.wrappedValue.panel.showMenuBarIcon = $0 }))
+                .help("开启后仍看不到图标？请在系统设置 → 菜单栏 → 允许在菜单栏显示中开启辣狗。")
                 Toggle("展开时压暗桌面", isOn: Binding(
                     get: { draft.panel.dimDesktop ?? true },
                     set: { config.wrappedValue.panel.dimDesktop = $0 }))

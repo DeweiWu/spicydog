@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.4
+
+### What's New
+
+- Try the experimental mascot on Macs with a notch. Its nose shows the number of enabled cards, and it reacts when you hover.
+- Keep the glow outside the mascot’s black background during animations.
+- SpicyDog now appears in the Dock only while Settings is open, including when minimized.
+
+### 更新内容
+
+- 新增「刘海探头」实验功能。在刘海屏 Mac 上，狗狗从刘海左侧探头，鼻子上的数字显示已启用的卡片数，鼠标移入时会有动画回应。
+- 调整鼻子轮廓和数字大小，让动画光晕沿黑色背景外侧显示。
+- 关闭设置后自动隐藏程序坞图标。设置窗口最小化时保留图标，方便随时返回。
+
 ## 0.2.3
 
 ### What's New

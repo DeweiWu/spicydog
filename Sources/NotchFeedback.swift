@@ -3,6 +3,7 @@ import QuartzCore
 
 @MainActor
 final class NotchFeedback {
+    static let glowLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
     private static let glowMargin: CGFloat = 12
     private let window: NSPanel
     private let color = CAGradientLayer()
@@ -18,7 +19,7 @@ final class NotchFeedback {
         window.hasShadow = false
         window.ignoresMouseEvents = true
         window.hidesOnDeactivate = false
-        window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        window.level = Self.glowLevel
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let view = NSView()
@@ -48,7 +49,7 @@ final class NotchFeedback {
         let canvas = CGRect(origin: .zero, size: frame.size)
         let path = edgePath(in: canvas, hasNotch: hasNotch)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let duration = max(0.30, min(delay, 0.42)) / 0.70
+        let duration = hasNotch ? max(0.15, min(delay / 0.82, 0.60)) : max(0.30, min(delay, 0.42)) / 0.70
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

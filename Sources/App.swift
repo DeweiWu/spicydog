@@ -18,6 +18,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var activeTools: [UUID: WebTool] = [:]
     private let hotKey = ShortcutRegistration()
     private let notchFeedback = NotchFeedback()
+    private let mascot = NotchMascot()
     private var shortcutWarning: String?
     private var sessions: [UUID: WebSession] = [:]
     private var statusItem: NSStatusItem?
@@ -81,6 +82,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             shortcutWarning = "快捷键注册失败，可能已被系统或其他应用占用。"
         }
         updatePolling()
+        configureMascot()
         observedScreenChanges = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main
@@ -164,6 +166,16 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                          allowFlatScreen: store.value.panel.hoverOnFlatScreens == true)
     }
 
+    private func configureMascot() {
+        let preferences = store.value.panel
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 && notchTrigger($0) != nil }
+        let enabled = preferences.hoverEnabled && (preferences.notchMascot ?? true)
+        let notch = screen.flatMap { notchTrigger($0)?.bounds }
+        mascot.configure(screen: enabled ? screen : nil, notch: notch,
+                         tools: store.value.tools.filter(\.enabled).count,
+                         concealed: panel.isVisible && activeTrigger?.bounds == notch)
+    }
+
     private func updatePolling() {
         let active = panel.isVisible || hoverSince != nil
         if !active && !store.value.panel.hoverEnabled {
@@ -203,7 +215,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 leaveSince = nil
             } else if didPress && statusFrame?.contains(point) != true {
                 hidePanel()
-            } else if activeTrigger?.contains(point) == true || waitingForPanelEntry {
+            } else if activeTrigger.map({ mascot.glowBounds($0.bounds).contains(point) || $0.contains(point) }) == true || waitingForPanelEntry {
                 leaveSince = nil
             } else if preferences.autoHide {
                 if leaveSince == nil { leaveSince = time }
@@ -214,15 +226,21 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let pointerOverSettings = settingsWindow.map { $0.isVisible && $0.frame.contains(point) } ?? false
         guard preferences.hoverEnabled, !pointerOverSettings,
-              let screen = NSScreen.screens.first(where: { notchTrigger($0)?.contains(point) == true }) else {
+              let screen = NSScreen.screens.first(where: { notchTrigger($0)?.contains(point) == true || mascot.contains(point, on: $0) }) else {
             hoverBlocked = false
-            if hoverSince != nil { notchFeedback.cancel() }
+            if hoverSince != nil {
+                notchFeedback.cancel()
+                mascot.cancelHover()
+            }
             hoverSince = nil
             hoverScreenFrame = nil
             return
         }
         guard !hoverBlocked, !isDown else {
-            if hoverSince != nil { notchFeedback.cancel() }
+            if hoverSince != nil {
+                notchFeedback.cancel()
+                mascot.cancelHover()
+            }
             hoverSince = nil
             return
         }
@@ -231,7 +249,10 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hoverSince = time
             if let trigger = notchTrigger(screen) {
                 let lowerEdge = screen.frame.maxY - screen.safeAreaInsets.top
-                notchFeedback.begin(at: trigger.bounds, edgeY: lowerEdge, delay: preferences.hoverDelay)
+                mascot.anticipate(on: screen, delay: preferences.hoverDelay)
+                let glow = mascot.glowBounds(trigger.bounds)
+                notchFeedback.begin(at: glow, edgeY: lowerEdge,
+                                    delay: preferences.hoverDelay)
             }
             prepareCards(on: screen)
         }
@@ -241,6 +262,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func screenConfigurationChanged() {
+        defer { configureMascot() }
         notchFeedback.cancel()
         hoverSince = nil
         guard panel.isVisible else { return }
@@ -317,6 +339,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             shade.orderFrontRegardless()
         }
         panel.orderFrontRegardless()
+        mascot.drop(on: screen)
         content.refreshViewport()
         notchFeedback.end()
     }
@@ -341,6 +364,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notchFeedback.cancel()
         shade.orderOut(nil)
         panel.orderOut(nil)
+        mascot.restore()
         content.cancelEntrance()
         hoverBlocked = true
         hoverSince = nil
@@ -399,7 +423,12 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             deferredInstall = false
             checkPlugins()
         }
-        DispatchQueue.main.async { window.contentView = nil }
+        DispatchQueue.main.async { [weak self] in
+            window.contentView = nil
+            // A new settings window may already have opened during close.
+            guard let self, self.settingsWindow == nil else { return }
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     private func saveSettings(_ draft: Configuration) -> String? {
@@ -422,7 +451,9 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         store.update(draft)
+        syncStatusItem()
         if panel.isVisible || hoverSince != nil { hidePanel() }
+        configureMascot()
         updatePolling()
     }
 
@@ -430,6 +461,9 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Let the status menu finish tracking before requesting keyboard focus.
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.settingsWindow === window else { return }
+            if NSApp.activationPolicy() != .regular {
+                NSApp.setActivationPolicy(.regular)
+            }
             if NSApp.isHidden { NSApp.unhide(nil) }
             if window.isMiniaturized { window.deminiaturize(nil) }
             if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
@@ -454,8 +488,19 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         button.action = action
     }
 
-    private func configureMenus() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private func syncStatusItem() {
+        guard store.value.panel.showMenuBarIcon ?? true else {
+            copyFeedback?.cancel()
+            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+            statusItem = nil
+            return
+        }
+        if let statusItem {
+            statusItem.isVisible = true
+            return
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.isVisible = true
         if let button = item.button {
             button.image = AppBrand.menuBarIcon()
             button.toolTip = "右键打开设置或复制 AI 脚本生成提示词"
@@ -463,7 +508,10 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         statusItem = item
+    }
 
+    private func configureMenus() {
+        syncStatusItem()
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
@@ -490,7 +538,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 struct SpicyDog {
     @MainActor static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(.accessory)
         let delegate = ToolApp(store: ConfigurationStore())
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
