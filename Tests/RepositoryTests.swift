@@ -17,6 +17,36 @@ struct RepositoryTests {
                         response("Content-Length: 3\r\nTransfer-Encoding: chunked")] {
             precondition((try? PinnedRepository.body(invalid, limit: 20)) == nil)
         }
+        let oldPanel = try JSONDecoder().decode(PanelPreferences.self, from:
+            Data(#"{"hoverEnabled":true,"hoverDelay":0.15,"autoHide":true,"hideDelay":0.5}"#.utf8))
+        precondition(oldPanel.dimDesktop ?? true)
+        var disabled = oldPanel
+        disabled.dimDesktop = false
+        let savedPanel = try JSONDecoder().decode(PanelPreferences.self, from: JSONEncoder().encode(disabled))
+        precondition(savedPanel.dimDesktop == false)
+        for width in [CGFloat(480), 800, 1024, 1280, 2048] {
+            for height in [CGFloat(420), 720, 790, 920, 1300] {
+                for count in 1...32 {
+                    let size = ToolCardLayout.panelSize(count: count, available: CGSize(width: width, height: height))
+                    let frames = ToolCardLayout.frames(count: count, viewport: size)
+                    precondition(size.width <= width && size.height <= height && frames.count == count)
+                    for (index, frame) in frames.enumerated() {
+                        precondition(frame.minX >= 0 && frame.maxX <= size.width && frame.size == frames[0].size)
+                        precondition(!frames.prefix(index).contains { $0.intersects(frame) })
+                    }
+                    if width >= 1280 {
+                        let first = frames.filter { $0.minY == frames[0].minY }
+                        precondition(first.count == ((5...6).contains(count) ? 3 : min(count, 4)))
+                    }
+                }
+            }
+        }
+        let dashboardSize = ToolCardLayout.panelSize(count: 7, available: CGSize(width: 1440, height: 850))
+        let dashboardCards = ToolCardLayout.frames(count: 7, viewport: dashboardSize)
+        precondition(dashboardCards[1].minX - dashboardCards[0].maxX == 30)
+        precondition(dashboardCards[4].minY - dashboardCards[0].maxY == 30)
+        precondition(dashboardCards[0].height - ToolCardLayout.accentDepth == 362)
+        precondition(dashboardCards[6].maxY + ToolCardLayout.gap <= dashboardSize.height)
         var colors = Configuration()
         let legacyTools = try JSONSerialization.jsonObject(with: JSONEncoder().encode([WebTool(), WebTool()]))
         let legacyColors = try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: ["tools": legacyTools]))

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.3
+
+### What's New
+
+- Scroll vertically through multiple rows of cards and optionally dim the desktop behind them.
+- Click the Dock icon to open settings, or choose Tool Settings at the top of the menu bar icon’s context menu.
+- Filter repository plugins by status and expand a plugin to manage automatic updates.
+
+### 更新内容
+
+- 工具卡支持多行纵向滚动，优化卡片间距，可在设置中开启「展开时压暗桌面」。
+- 点击程序坞图标直接打开设置，菜单栏右键菜单将「工具设置」放在首位。
+- 插件仓库可按新增、已安装、可更新筛选，展开插件即可管理自动更新。
+
 ## 0.2.2
 
 ### What's New

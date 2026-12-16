@@ -13,6 +13,7 @@ struct RepositoryView: View {
     @State private var notice = ""
     @State private var query = ""
     @State private var filter = 0
+    @State private var expanded: String?
     @State private var address = ""
     @State private var managing = false
     @State private var loading = false
@@ -78,16 +79,33 @@ struct RepositoryView: View {
                         Text(source)
                     }
                 }
+                Divider()
+                Text(repo)
+                if let checked = draft.snapshots[repo]?.checked ?? lastRefresh {
+                    Text("上次刷新 " + checked.formatted(date: .omitted, time: .shortened))
+                }
+                Text("启动时及每 6 小时检查更新")
+                Button("复制仓库地址") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(repo, forType: .string)
+                }
+                if !unread.isEmpty {
+                    Button("标记新增为已读") {
+                        draft.snapshots[repo]?.unread.removeAll()
+                        if filter == 3 { filter = 0 }
+                    }
+                }
+                Button("管理工具卡", action: openTools)
+                Divider()
+                Button("取消订阅…", role: .destructive) { disconnecting = true }.disabled(loading)
             } label: {
-                Label("已订阅 \(draft.repositories.count) 个仓库", systemImage: "square.stack.3d.up")
-            }.fixedSize()
-            Spacer()
-            let added = draft.repositories.reduce(0) { $0 + (draft.snapshots[$1]?.unread.count ?? 0) }
-            let updates = draft.repositories.reduce(0) { $0 + draft.updateCount($1) }
-            if added + updates > 0 {
-                Text("全部仓库  ·  新增 \(added)  ·  可更新 \(updates)").font(.callout).foregroundStyle(Color.accentColor)
+                Text(current?.title ?? draft.snapshots[repo]?.name ?? Catalog.displayName(repo)).lineLimit(1)
+            }.menuStyle(.borderlessButton).frame(maxWidth: 210, alignment: .trailing).help(repo)
+            if loading {
+                ProgressView().controlSize(.small)
             } else {
-                Text("启动时及每 6 小时检查更新").font(.callout).foregroundStyle(.secondary)
+                Button { load(repo) } label: { Image(systemName: "arrow.clockwise").frame(width: 26, height: 26) }
+                    .buttonStyle(.plain).help("刷新仓库").accessibilityLabel("刷新仓库")
             }
             Button {
                 request?.cancel()
@@ -99,12 +117,17 @@ struct RepositoryView: View {
                 notice = ""
             } label: {
                 Label("添加仓库", systemImage: "plus")
-            }.buttonStyle(.borderedProminent).fixedSize().help("订阅新仓库或安装独立脚本")
+            }.buttonStyle(SettingsAction()).fixedSize().help("订阅新仓库或安装独立脚本")
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Text("插件仓库").font(.system(size: 21, weight: .bold)).foregroundStyle(SettingsStyle.ink).fixedSize()
+                Spacer(minLength: 0)
+                if let repo = draft.repository, !editing { subscriptions(repo) }
+            }.frame(height: 66).padding(.bottom, -12)
             let singles = draft.tools.filter { Catalog.direct($0.origin?.repository ?? "") }
             if !singles.isEmpty {
                 HStack {
@@ -120,12 +143,8 @@ struct RepositoryView: View {
                         }
                     }.fixedSize().disabled(loading)
                     Spacer()
-                    Button("管理工具卡", action: openTools).buttonStyle(.link)
+                    Button("管理工具卡", action: openTools).buttonStyle(.plain).foregroundStyle(SettingsStyle.accent).font(.callout.weight(.medium))
                 }
-            }
-            if let repo = draft.repository, !editing {
-                subscriptions(repo)
-                source(repo)
             }
             if editing { connectionForm }
             if !editing && !message.isEmpty {
@@ -286,47 +305,8 @@ struct RepositoryView: View {
 
     private var repositoryMark: some View {
         Image(systemName: "square.stack.3d.up.fill").font(.system(size: 23))
-            .foregroundStyle(.indigo).frame(width: 48, height: 48)
-            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-    }
-
-    private func source(_ repo: String) -> some View {
-        HStack(spacing: 12) {
-            repositoryMark
-            VStack(alignment: .leading, spacing: 4) {
-                Text(current?.title ?? Catalog.displayName(repo)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                Text(repo).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(repo).textSelection(.enabled)
-                if !editing {
-                    HStack(spacing: 5) {
-                        if loading {
-                            ProgressView().controlSize(.mini)
-                            Text("正在读取插件信息…")
-                        } else if !message.isEmpty {
-                            Label(current == nil ? "连接失败" : "显示上次获取的列表", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
-                        } else if let lastRefresh = draft.snapshots[repo]?.checked ?? lastRefresh {
-                            Circle().fill(.green).frame(width: 7, height: 7)
-                            Text("已订阅  ·  " + lastRefresh.formatted(date: .omitted, time: .shortened) + " 刷新")
-                        }
-                    }.font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-            if !editing {
-                HStack(spacing: 9) {
-                    Button { load(repo) } label: { Label("刷新", systemImage: "arrow.clockwise") }
-                        .disabled(loading).help("重新获取插件列表，不会安装或替换工具卡")
-                    Menu {
-
-                        Button("复制仓库地址") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(repo, forType: .string)
-                        }
-                        Button("取消订阅…", role: .destructive) { disconnecting = true }.disabled(loading)
-                    } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("仓库操作")
-                }.fixedSize()
-            }
-        }.padding(15).background(plate)
+            .foregroundStyle(SettingsStyle.accent).frame(width: 42, height: 42)
+            .background(SettingsStyle.canvas, in: RoundedRectangle(cornerRadius: 13))
     }
 
     private var connectionForm: some View {
@@ -379,7 +359,7 @@ struct RepositoryView: View {
             }
             if managing && input == draft.repository { Text("这就是当前仓库。").foregroundStyle(.secondary) }
             if loading { ProgressView().progressViewStyle(.linear) }
-        }.padding(18).background(LinearGradient(colors: [.indigo.opacity(0.10), Color.accentColor.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16))
+        }.padding(18).background(SettingsStyle.wash, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var examples: some View {
@@ -427,6 +407,20 @@ struct RepositoryView: View {
         }
     }
 
+    private func tab(_ title: String, _ count: Int, _ value: Int) -> some View {
+        Button { filter = value } label: {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 12, weight: .medium))
+                if count > 0 && (value == 2 || value == 3) { Text(String(count)).font(.caption.bold()) }
+            }
+            .foregroundStyle(filter == value ? SettingsStyle.accent : SettingsStyle.muted)
+            .frame(height: 36).contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if filter == value { Capsule().fill(SettingsStyle.accent).frame(height: 2) }
+            }
+        }.buttonStyle(.plain).accessibilityAddTraits(filter == value ? .isSelected : [])
+    }
+
     private var browser: some View {
         let ids = installedIDs
         let local = plugins.filter { ids.contains($0.id) }
@@ -440,30 +434,32 @@ struct RepositoryView: View {
         let shown = candidates.filter { item in
             term.isEmpty || [item.name, item.address, item.metadata.author ?? "", item.metadata.summary ?? ""].joined(separator: " ").localizedCaseInsensitiveContains(term)
         }
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 0) {
             if current != nil {
                 HStack {
-                Picker("当前仓库的插件", selection: $filter) {
-                    Text("全部 \(plugins.count)").tag(0)
-                    Text("新增 \(fresh.count)").tag(3)
-                    Text("已安装 \(local.count)").tag(1)
-                    Text("可更新 \(updates.count)").tag(2)
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                HStack(spacing: 16) {
+                    tab("全部", plugins.count, 0)
+                    tab("新增", fresh.count, 3)
+                    tab("已安装", local.count, 1)
+                    tab("可更新", updates.count, 2)
+                }.fixedSize()
                 Spacer(minLength: 2)
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索插件、作者或站点", text: $query).textFieldStyle(.plain)
+                    TextField("搜索插件", text: $query).textFieldStyle(.plain)
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
-                }.frame(maxWidth: 195).padding(7).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                }.font(.callout).frame(maxWidth: 150).padding(7).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                 }
+                Divider()
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if shown.isEmpty {
                             Text(!term.isEmpty ? "没有匹配的插件，试试其他关键词。" : filter == 3 ? "没有未读的新插件。" : filter == 1 ? "还没有安装此仓库的插件。" : filter == 2 ? "当前仓库没有可用更新。" : "仓库中暂无可用插件。")
                                 .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 18)
                         }
                         ForEach(shown) { plugin in
-                            row(plugin).padding(14).background(plate)
+                            if plugin.id != shown.first?.id { Divider().padding(.leading, 52) }
+                            row(plugin).padding(.vertical, 12).padding(.horizontal, 2)
                         }
                         if let count = current?.skipped, count > 0 {
                             Text("有 \(count) 个文件不符合插件要求，已跳过。").font(.callout).foregroundStyle(.secondary)
@@ -471,18 +467,17 @@ struct RepositoryView: View {
                     }.padding(.vertical, 4).padding(.trailing, 6)
                 }.id(String(filter) + term)
             }
-            HStack {
-                if !unread.isEmpty, let repo = draft.repository {
-                    Button("标记新增为已读") {
-                        draft.snapshots[repo]?.unread.removeAll()
-                        if filter == 3 { filter = 0 }
-                    }.buttonStyle(.link).fixedSize()
-                }
-                Text(notice.isEmpty ? "在「工具卡」中启用、排序或移除已安装的插件。" : notice).lineLimit(1).foregroundStyle(.secondary).font(.callout)
-                Spacer()
-                Button("管理工具卡", action: openTools).buttonStyle(.link)
+            if !notice.isEmpty {
+                HStack {
+                    Text(notice).font(.callout).lineLimit(1)
+                    Spacer()
+                    Button("管理工具卡", action: openTools).buttonStyle(.plain).foregroundStyle(SettingsStyle.accent)
+                    Button { notice = "" } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("关闭提示")
+                }.padding(.top, 10)
             }
         }
+        .onChange(of: draft.repository) { _ in expanded = nil }
+        .onChange(of: filter) { _ in expanded = nil }
     }
 
     private func installed(_ plugin: Plugin) -> WebTool? {
@@ -496,46 +491,78 @@ struct RepositoryView: View {
                   Plugin.hash(tool.scripts[0].source) == link.digest else { return false }
             return plugin.deferred ? link.version == plugin.version : tool.scripts[0].source == plugin.source
         } ?? false
-        return HStack(spacing: 12) {
-            identity(plugin)
-            if unread.contains(plugin.id) {
-                Text("新增").font(.caption.bold()).foregroundStyle(Color.accentColor).fixedSize()
+        let open = expanded == plugin.id
+        let summary = plugin.metadata.summary ?? ""
+        let host = URL(string: plugin.address)?.host ?? plugin.address
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { expanded = open ? nil : plugin.id }
+                } label: {
+                    HStack(spacing: 12) {
+                        monogram(plugin)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(plugin.name).font(.system(size: 14, weight: .semibold)).lineLimit(open ? nil : 1)
+                                Image(systemName: "chevron.right").font(.caption.bold()).rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(.secondary)
+                                if unread.contains(plugin.id) {
+                                    Text("新增").font(.caption.bold()).foregroundStyle(SettingsStyle.accent).fixedSize()
+                                }
+                            }
+                            Text(summary.isEmpty ? host : summary).font(.callout).foregroundStyle(SettingsStyle.muted).lineLimit(open ? nil : 1)
+                        }
+                        Spacer(minLength: 0)
+                        if same { Text("已安装").font(.callout).foregroundStyle(SettingsStyle.muted).fixedSize() }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint(open ? "收起插件信息" : "展开插件信息和设置")
+                if !same {
+                    Button(old.map { plugin.version.compare($0.origin?.version ?? "", options: .numeric) == .orderedDescending ? "更新" : "核对版本" } ?? "安装") {
+                        inspect(plugin)
+                    }.buttonStyle(SettingsAction()).disabled(loading).fixedSize()
+                }
             }
-            Spacer()
-            if let item = old, let link = item.origin, same {
-                Label("已安装", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green).fixedSize()
-                Toggle("自动安装", isOn: Binding(get: { link.subscribed }, set: { enabled in
-                    guard let i = draft.tools.firstIndex(where: { $0.id == item.id }) else { return }
-                    draft.tools[i].origin?.subscribed = enabled
-                    notice = item.displayName + (enabled ? " 已开启自动更新" : " 已关闭自动更新")
-                })).toggleStyle(.switch).controlSize(.small).fixedSize()
-                    .help("关闭后仍会检查更新，需手动确认安装新版")
-                Button { inspect(plugin) } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.borderless).accessibilityLabel("查看插件详情").help("查看插件详情").disabled(loading)
-            } else {
-                if let link = old?.origin { Text("本地 v" + link.version).font(.callout).foregroundStyle(.secondary).fixedSize() }
-                Button(old.map { plugin.version.compare($0.origin?.version ?? "", options: .numeric) == .orderedDescending ? "更新" : "核对版本" } ?? "安装") {
-                    inspect(plugin)
-                }.buttonStyle(.borderedProminent).disabled(loading).fixedSize()
+            if open {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(["v" + plugin.version, plugin.metadata.author].compactMap { $0 }.joined(separator: "  ·  "))
+                        Text(plugin.address).lineLimit(1).truncationMode(.middle).help(plugin.address).textSelection(.enabled)
+                        if !same, let link = old?.origin { Text("本地 v" + link.version) }
+                    }.font(.callout).foregroundStyle(SettingsStyle.muted)
+                    Spacer(minLength: 0)
+                    if same, let item = old, let link = item.origin {
+                        Toggle("自动更新", isOn: Binding(get: { link.subscribed }, set: { enabled in
+                            guard let i = draft.tools.firstIndex(where: { $0.id == item.id }) else { return }
+                            draft.tools[i].origin?.subscribed = enabled
+                        })).toggleStyle(.switch).controlSize(.small).fixedSize()
+                        .help("关闭后仍会检查更新，需手动确认安装新版")
+                    }
+                    Button("查看详情") { inspect(plugin) }.buttonStyle(SettingsAction()).disabled(loading).fixedSize()
+                }.padding(12).background(SettingsStyle.rail, in: RoundedRectangle(cornerRadius: 10)).padding(.leading, 50)
             }
         }
+    }
+
+    private func monogram(_ item: Plugin) -> some View {
+            Text(String(item.name.prefix(1)).uppercased())
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(SettingsStyle.ink)
+                .frame(width: 38, height: 38)
+                .background(SettingsStyle.rail, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.06)))
     }
 
     private func identity(_ item: Plugin) -> some View {
         let host = URL(string: item.address)?.host ?? item.address
         let author = item.metadata.author ?? ""
         return HStack(spacing: 12) {
-            let palette: [Color] = [.indigo, .orange, .teal, .pink, .blue]
-            let color = palette[item.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 5 }]
-            Text(String(item.name.prefix(1)).uppercased()).font(.title2.bold()).foregroundStyle(color)
-                .frame(width: 44, height: 44).background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            monogram(item)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
                     Text(item.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(item.name)
                     Text("v" + item.version).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if let summary = item.metadata.summary, !summary.isEmpty { Text(summary).lineLimit(2).help(summary) }
-                Text(host + (author.isEmpty ? "" : "  ·  " + author)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if let summary = item.metadata.summary, !summary.isEmpty { Text(summary).font(.callout).foregroundStyle(SettingsStyle.muted).lineLimit(2).help(summary) }
+                Text(host + (author.isEmpty ? "" : "  ·  " + author)).font(.system(size: 11)).foregroundStyle(SettingsStyle.muted).lineLimit(1)
             }
         }
     }

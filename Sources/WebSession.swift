@@ -31,9 +31,56 @@ enum BrowserLinks {
     """
 }
 
+private final class ScrollBoundary: NSObject, WKScriptMessageHandler {
+    var handle: ((CGFloat) -> Void)?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let dy = message.body as? Double, dy.isFinite else { return }
+        handle?(CGFloat(dy))
+    }
+
+    // Observe wheel input in an isolated world. Leave nested lists in charge until their edge.
+    static let script = """
+    (() => {
+        let pending = 0, frame = 0;
+        window.addEventListener('wheel', e => {
+            if (!globalThis.dashboardOverflow) return;
+            if (!e.isTrusted || e.defaultPrevented || e.ctrlKey || !e.deltaY ||
+                Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+            const root = document.scrollingElement;
+            for (const el of e.composedPath()) {
+                if (!(el instanceof Element)) continue;
+                const end = el.scrollHeight - el.clientHeight;
+                if (end <= 1 || (e.deltaY < 0 ? el.scrollTop <= 1 : el.scrollTop >= end - 1)) continue;
+                const overflow = getComputedStyle(el).overflowY;
+                if (/^(auto|scroll|overlay)$/.test(overflow) || (el === root && overflow === 'visible')) return;
+            }
+            pending += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+            if (!frame) frame = requestAnimationFrame(() => {
+                window.webkit.messageHandlers.dashboardScroll.postMessage(pending);
+                pending = frame = 0;
+            });
+        }, {passive: true});
+    })();
+    """
+}
+
 final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     let view: WKWebView
     let homeURL: URL?
+    private let boundary = ScrollBoundary()
+    var dashboardOverflow = false {
+        didSet {
+            if dashboardOverflow != oldValue && view.url != nil { syncScrollMode() }
+        }
+    }
+    private func syncScrollMode() {
+        view.evaluateJavaScript("globalThis.dashboardOverflow = " + (dashboardOverflow ? "true" : "false"),
+                                in: nil, in: .defaultClient, completionHandler: nil)
+    }
+    var onScrollBoundary: ((CGFloat) -> Void)? {
+        get { boundary.handle }
+        set { boundary.handle = newValue }
+    }
     var onStatusChange: (() -> Void)?
     private(set) var error: String?
     private(set) var documentRevision = 0
@@ -54,6 +101,9 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         homeURL = tool.url
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        configuration.userContentController.add(boundary, contentWorld: .defaultClient, name: "dashboardScroll")
+        configuration.userContentController.addUserScript(WKUserScript(source: ScrollBoundary.script,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addUserScript(
             WKUserScript(source: BrowserLinks.script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -147,6 +197,7 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let url = webView.url { lastRequest = URLRequest(url: url) }
+        if dashboardOverflow { syncScrollMode() }
         documentRevision += 1
         guard hasAdapter, let navigation, presentationNavigation === navigation else {
             finishPresentation(navigation)

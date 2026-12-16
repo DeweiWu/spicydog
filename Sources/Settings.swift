@@ -2,6 +2,34 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SettingsStyle {
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+    static let canvas = adaptive(0xFDFCFB, 0x202020)
+    static let rail = adaptive(0xF4F1ED, 0x292725)
+    static let ink = adaptive(0x392C24, 0xF6E7D6)
+    static let accent = adaptive(0x995024, 0xFFB880)
+    static let wash = adaptive(0xF8EFE4, 0x372E27)
+    static let muted = adaptive(0x706B65, 0xB7B2AC)
+}
+
+struct SettingsAction: ButtonStyle {
+    var primary = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label.font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 13).frame(height: 28)
+            .foregroundStyle(primary ? SettingsStyle.canvas : SettingsStyle.accent)
+            .background(primary ? SettingsStyle.ink : SettingsStyle.wash, in: RoundedRectangle(cornerRadius: 8))
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.65 : 1)
+    }
+}
+
 struct SettingsView: View {
     private enum Section: String, CaseIterable, Identifiable {
         case panel = "通用", tools = "工具卡", repository = "插件仓库"
@@ -46,21 +74,23 @@ struct SettingsView: View {
             sidebar
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(section.rawValue).font(.system(size: 25, weight: .bold))
-                    if section == .tools {
-                        Text("\(draft.tools.filter(\.enabled).count) 个已启用").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if section == .tools {
-                        Button {
-                            var item = WebTool()
-                            item.accent = .suggested(for: draft.tools)
-                            editing = item
-                        } label: { Label("添加工具卡", systemImage: "plus") }
-                            .buttonStyle(.borderedProminent).keyboardShortcut("n")
-                    }
-                }.padding(.horizontal, 22).frame(height: 66)
+                if section != .repository {
+                    HStack {
+                        Text(section.rawValue).font(.system(size: 21, weight: .bold)).foregroundStyle(SettingsStyle.ink)
+                        if section == .tools {
+                            Text("\(draft.tools.filter(\.enabled).count) 个已启用").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if section == .tools {
+                            Button {
+                                var item = WebTool()
+                                item.accent = .suggested(for: draft.tools)
+                                editing = item
+                            } label: { Label("添加工具卡", systemImage: "plus") }
+                                .buttonStyle(SettingsAction(primary: true)).keyboardShortcut("n")
+                        }
+                    }.padding(.horizontal, 22).frame(height: 66)
+                }
                 if let error {
                     Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).padding(.horizontal, 22)
                 }
@@ -75,7 +105,9 @@ struct SettingsView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 760, minHeight: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsStyle.canvas)
+        .tint(SettingsStyle.accent)
+        .accentColor(SettingsStyle.accent)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             hasFlatScreen = NSScreen.screens.contains { $0.safeAreaInsets.top == 0 }
         }
@@ -109,11 +141,11 @@ struct SettingsView: View {
                 Image(nsImage: AppBrand.logo ?? NSApp.applicationIconImage)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 51, height: 51)
+                    .frame(width: 41, height: 41)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(AppBrand.name)
-                        .font(.system(size: 19, weight: .semibold, design: .rounded))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
                     Text(AppBrand.version)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -135,9 +167,9 @@ struct SettingsView: View {
                         }
                     }
                     .font(.system(size: 13, weight: section == item ? .semibold : .regular))
-                    .foregroundStyle(section == item ? Color.accentColor : Color.primary)
+                    .foregroundStyle(section == item ? SettingsStyle.canvas : SettingsStyle.ink)
                     .padding(.horizontal, 10).padding(.vertical, 9)
-                    .background(section == item ? Color.accentColor.opacity(0.13) : .clear,
+                    .background(section == item ? SettingsStyle.ink : .clear,
                                 in: RoundedRectangle(cornerRadius: 9))
                     .contentShape(Rectangle())
                 }
@@ -148,7 +180,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 12).padding(.top, 22)
         .frame(width: 171)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(SettingsStyle.rail)
     }
 
     private var panelSettings: some View {
@@ -178,6 +210,9 @@ struct SettingsView: View {
                 }
             }
             SwiftUI.Section("外观") {
+                Toggle("展开时压暗桌面", isOn: Binding(
+                    get: { draft.panel.dimDesktop ?? true },
+                    set: { config.wrappedValue.panel.dimDesktop = $0 }))
                 HStack(spacing: 12) {
                     Text("背景透明度")
                     Slider(value: Binding(get: { draft.panel.transparency }, set: { config.wrappedValue.panel.glassTransparency = $0 }), in: 0...0.8, step: 0.05)
@@ -186,9 +221,10 @@ struct SettingsView: View {
                     Button("还原") { config.wrappedValue.panel.glassTransparency = nil }
                 }
                 ZStack {
-                    LinearGradient(colors: [.indigo, .blue, .mint], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [Color(red: 0.54, green: 0.31, blue: 0.24), Color(red: 0.95, green: 0.70, blue: 0.42), Color(red: 0.52, green: 0.63, blue: 0.59)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if draft.panel.dimDesktop ?? true { Color.black.opacity(0.36) }
                     HStack {
-                        Image(systemName: "rectangle.stack.fill").foregroundStyle(.blue)
+                        Image(systemName: "rectangle.stack.fill").foregroundStyle(SettingsStyle.accent)
                         Text("工具卡预览").foregroundStyle(.black).fontWeight(.medium)
                         Spacer()
                         Image(systemName: "ellipsis").foregroundStyle(.black.opacity(0.65))
@@ -200,7 +236,7 @@ struct SettingsView: View {
                 }.frame(height: 76).clipShape(RoundedRectangle(cornerRadius: 12))
             }
             UpdateControls()
-        }.formStyle(.grouped).toggleStyle(.switch)
+        }.formStyle(.grouped).scrollContentBackground(.hidden).toggleStyle(.switch)
     }
 
     private func speed(_ title: String, _ delay: Binding<Double>, _ values: [Double]) -> some View {
@@ -231,15 +267,15 @@ struct SettingsView: View {
                     Button { editing = item } label: {
                         HStack(spacing: 10) {
                             Image(systemName: item.origin != nil ? "shippingbox.fill" : item.scripts.isEmpty ? "globe" : "chevron.left.forwardslash.chevron.right")
-                                .foregroundStyle(Color.accentColor).frame(width: 34, height: 34)
-                                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                                .foregroundStyle(SettingsStyle.accent).frame(width: 36, height: 36)
+                                .background(SettingsStyle.wash, in: RoundedRectangle(cornerRadius: 9))
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     if let accent = item.accent {
                                         Circle().fill(Color(nsColor: accent.swatch.color))
                                             .frame(width: 10, height: 10).help(accent.swatch.name)
                                     }
-                                    Text(item.displayName).fontWeight(.medium).lineLimit(1)
+                                    Text(item.displayName).fontWeight(.semibold).lineLimit(1)
                                 }
                                 if let host = item.url?.host, host != item.displayName {
                                     Text(host).font(.callout).foregroundStyle(.secondary).lineLimit(1)
@@ -268,9 +304,10 @@ struct SettingsView: View {
                         Button("移除…", role: .destructive) { pendingRemoval = item }
                     } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel(item.displayName + "的更多操作")
-                }.padding(.vertical, 8)
+                }.padding(.vertical, 10).listRowBackground(Color.clear)
             }.onMove { offsets, target in config.wrappedValue.tools.move(fromOffsets: offsets, toOffset: target) }
         }.listStyle(.inset(alternatesRowBackgrounds: false))
+        .scrollContentBackground(.hidden).padding(.horizontal, 12)
     }
 
     private func move(_ id: UUID, _ offset: Int) {

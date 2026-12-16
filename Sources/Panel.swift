@@ -27,10 +27,10 @@ struct ToolCardLayout {
     static let narrowContentWidth = 240
     static let emptyHeight: CGFloat = 110
     static let contentInset: CGFloat = 1
-    static let footerHeight: CGFloat = 46
+    static let accentDepth: CGFloat = 3.5
     static let padding: CGFloat = 10
-    static let gap: CGFloat = 14
-    static var cardHeight: CGFloat { CGFloat(standardContentHeight) + 2 * contentInset + footerHeight }
+    static let gap: CGFloat = 30
+    static var cardHeight: CGFloat { CGFloat(standardContentHeight) + 2 * contentInset + accentDepth }
     static var preferredWidth: CGFloat { CGFloat(standardContentWidth) + 2 * contentInset }
     static var minimumWidth: CGFloat { CGFloat(narrowContentWidth) + 2 * contentInset }
 
@@ -39,12 +39,45 @@ struct ToolCardLayout {
         return count * preferredWidth + (count - 1) * gap + 2 * padding
     }
 
+    static func columns(_ count: Int, width: CGFloat) -> Int {
+        let capacity = max(1, Int((width - 2 * padding + gap) / (minimumWidth + gap)))
+        return min(capacity, (5...6).contains(count) ? 3 : min(4, max(1, count)))
+    }
+
+    static func panelSize(count: Int, available: NSSize) -> NSSize {
+        let cols = columns(count, width: available.width)
+        let rows = (count + cols - 1) / cols
+        // The toolbar lives in the shared row gap. Only the last row needs a trailing gap.
+        let height = rows == 0 ? emptyHeight : CGFloat(rows) * (cardHeight + gap)
+        return NSSize(width: min(available.width, preferredDeckWidth(for: cols)),
+                      height: min(available.height, height + 2 * padding))
+    }
+
+    static func frames(count: Int, viewport: NSSize) -> [NSRect] {
+        let cols = columns(count, width: viewport.width)
+        let width = cardWidth(toolCount: cols, viewportWidth: viewport.width)
+        let available = viewport.height - 2 * padding
+        let half = floor((available / 2 - gap - accentDepth)) + accentDepth
+        let height = min(cardHeight, count > cols && half >= 302 + accentDepth ? half : max(1, available - gap))
+        return (0..<count).map { index in
+            let column = index % cols
+            let rowCount = min(cols, count - index + column)
+            let left = floor((viewport.width - CGFloat(rowCount) * (width + gap) + gap) / 2)
+            return NSRect(x: left + CGFloat(column) * (width + gap),
+                          y: padding + CGFloat(index / cols) * (height + gap), width: width, height: height)
+        }
+    }
+
     static func cardWidth(toolCount: Int, viewportWidth: CGFloat) -> CGFloat {
         let count = CGFloat(max(1, toolCount))
         let available = max(1, viewportWidth - 2 * padding)
         let fitted = (available - (count - 1) * gap) / count
         return min(available, preferredWidth, max(minimumWidth, fitted)).rounded(.down)
     }
+}
+
+private final class DashboardGrid: NSView {
+    override var isFlipped: Bool { true }
 }
 
 final class ToolPanel: NSPanel {
@@ -56,7 +89,12 @@ final class ToolPanel: NSPanel {
 final class PanelContent: NSView {
     let addTools = NSButton(title: "打开设置", target: nil, action: nil)
     private let scroll = NSScrollView()
-    private let row = NSView()
+    private let row = DashboardGrid()
+    var requestSession: ((UUID) -> WebSession?)?
+    private var prepared = Set<UUID>()
+    private var visibleIDs = Set<UUID>()
+    private var updating = false
+    private var scrollingUntil: TimeInterval = 0
     private let emptyCard = CardSurface()
     private let emptyHint = NSTextField(labelWithString: "添加网站后，可从刘海快速打开。")
     private var cards: [UUID: ToolCardView] = [:]
@@ -68,12 +106,16 @@ final class PanelContent: NSView {
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false
-        scroll.hasVerticalScroller = false
-        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
-        scroll.horizontalScrollElasticity = .automatic
+        scroll.horizontalScrollElasticity = .none
+        scroll.verticalScrollElasticity = .none
         scroll.documentView = row
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged),
+            name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         emptyHint.textColor = .secondaryLabelColor
         emptyHint.alignment = .center
         addTools.bezelStyle = .rounded
@@ -86,6 +128,7 @@ final class PanelContent: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     func present(_ tools: [WebTool], sessions: [UUID: WebSession], transparency: Double) {
+        updating = true
         let visibleIDs = Set(tools.map(\.id))
         for id in cards.keys.filter({ !visibleIDs.contains($0) }) {
             cards.removeValue(forKey: id)?.removeFromSuperview()
@@ -108,6 +151,43 @@ final class PanelContent: NSView {
         emptyCard.isHidden = !tools.isEmpty
         needsLayout = true
         layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        prepared.removeAll()
+        self.visibleIDs.removeAll()
+        scrollingUntil = 0
+        updating = false
+        refreshViewport()
+    }
+
+    @objc private func viewportChanged() {
+        guard !updating, window?.isVisible == true else { return }
+        scrollingUntil = ProcessInfo.processInfo.systemUptime + 0.14
+        refreshViewport(force: false)
+    }
+
+    func refreshViewport(force: Bool = true) {
+        guard !updating else { return }
+        let viewport = scroll.contentView.bounds
+        let ids = order.filter { id in
+            guard let card = cards[id] else { return false }
+            return viewport.intersects(NSRect(x: card.frame.minX, y: card.frame.minY, width: card.frame.width,
+                                              height: max(0, card.frame.height - ToolCardLayout.gap)))
+        }
+        let next = Set(ids)
+        if !force && next == visibleIDs { return }
+        for id in visibleIDs.subtracting(next) {
+            cards[id]?.stopLoadingAnimation()
+            cards[id]?.trackPointer(NSPoint(x: -1, y: -1))
+        }
+        visibleIDs = next
+        for id in ids {
+            if prepared.insert(id).inserted, let session = requestSession?(id) {
+                cards[id]?.connect(session)
+            } else {
+                cards[id]?.updateStatus()
+            }
+        }
     }
 
     private let entranceKey = "deckEntrance"
@@ -130,14 +210,14 @@ final class PanelContent: NSView {
         layoutSubtreeIfNeeded()
         let revision = entranceRevision
         let viewport = scroll.contentView.bounds
-        let visible = order.compactMap { cards[$0] }.filter { viewport.intersects($0.frame) }
+        let visible = order.filter { visibleIDs.contains($0) }.compactMap { cards[$0] }
         let views: [NSView] = order.isEmpty ? [emptyCard] : visible
         let light = ProcessInfo.processInfo.isLowPowerModeEnabled || visible.count > 5
         // Keep WebKit at its final size. Animate only the presentation layer.
         for view in views {
             guard let layer = view.layer else { continue }
             let dx = order.isEmpty ? 0 : viewport.midX - view.frame.midX
-            let delay = (fast || light) ? 0 : min(0.075, Double(abs(dx)) * 0.00012)
+            let delay = (fast || light) ? 0 : min(0.075, Double(abs(dx)) * 0.00012) + (view.frame.minY > 20 ? 0.05 : 0)
             let duration = light ? 0.21 : (fast ? 0.22 : 0.34)
             let motion = CAKeyframeAnimation(keyPath: "transform")
             func pose(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat) -> NSValue {
@@ -176,10 +256,23 @@ final class PanelContent: NSView {
     }
 
     func trackPointer(_ point: NSPoint) {
-        for card in cards.values {
-            let local = card.convert(point, from: nil)
+        let scrolling = ProcessInfo.processInfo.systemUptime < scrollingUntil
+        for id in visibleIDs {
+            guard let card = cards[id] else { continue }
+            let local = scrolling ? NSPoint(x: -1, y: -1) : card.convert(point, from: nil)
             card.trackPointer(local)
         }
+    }
+
+    var canScroll: Bool { row.bounds.height > scroll.contentView.bounds.height }
+
+    func scrollDashboard(by delta: CGFloat, from id: UUID) {
+        guard window?.isVisible == true, visibleIDs.contains(id), delta.isFinite else { return }
+        let clip = scroll.contentView
+        let limit = row.bounds.height - clip.bounds.height
+        guard limit > 0 else { return }
+        clip.scroll(to: NSPoint(x: 0, y: min(limit, max(0, clip.bounds.minY + delta))))
+        scroll.reflectScrolledClipView(clip)
     }
 
     func updateStatus(for id: UUID) { cards[id]?.updateStatus() }
@@ -195,14 +288,12 @@ final class PanelContent: NSView {
             return
         }
         scroll.frame = bounds
-        let width = ToolCardLayout.cardWidth(toolCount: order.count, viewportWidth: bounds.width)
-        let gap = ToolCardLayout.gap
-        let rowWidth = 2 * padding + CGFloat(order.count) * width + CGFloat(order.count - 1) * gap
-        row.setFrameSize(NSSize(width: max(bounds.width, rowWidth), height: bounds.height))
-        let left = max(padding, (bounds.width - rowWidth) / 2 + padding)
-        for (index, id) in order.enumerated() {
-            cards[id]?.frame = NSRect(x: left + CGFloat(index) * (width + gap), y: padding,
-                                     width: width, height: height)
+        let frames = ToolCardLayout.frames(count: order.count, viewport: bounds.size)
+        row.setFrameSize(NSSize(width: bounds.width, height: max(bounds.height, (frames.last?.maxY ?? 0) + ToolCardLayout.gap + padding)))
+        for (id, frame) in zip(order, frames) {
+            // Include the gap in hit testing so the pointer can reach the toolbar.
+            cards[id]?.frame = NSRect(x: frame.minX, y: frame.minY, width: frame.width,
+                                      height: frame.height + ToolCardLayout.gap)
         }
     }
 }
@@ -214,7 +305,7 @@ private final class ToolCardView: NSView {
     }
     private let surface = NSVisualEffectView()
     private let tint = NSView()
-    private let controls = NSView()
+    private let controls = NSVisualEffectView()
     private var showingControls = false
     private var pointerInPage = false
     private let page = NSView()
@@ -272,13 +363,13 @@ private final class ToolCardView: NSView {
         errorBar.isHidden = true
         for view in [preview, loading, spinner, errorBar] { page.addSubview(view) }
         for view in [surface, tint, page, controls] { addSubview(view) }
+        prepareGlass(controls, radius: 13)
+        controls.material = .popover
+        controls.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.68).cgColor
         for (index, button) in [back, home, reload].enumerated() {
-            let circle = NSVisualEffectView()
-            prepareGlass(circle, radius: 17)
-            circle.frame = NSRect(x: index * 44, y: 0, width: 34, height: 34)
-            controls.addSubview(circle)
-            button.frame = circle.bounds
-            circle.addSubview(button)
+            button.frame = NSRect(x: 3 + index * 32, y: 0, width: 32, height: 26)
+            button.image = button.image?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            controls.addSubview(button)
         }
     }
 
@@ -286,6 +377,10 @@ private final class ToolCardView: NSView {
 
     func present(name: String, session: WebSession?) {
         page.setAccessibilityLabel(name)
+        connect(session)
+    }
+
+    func connect(_ session: WebSession?) {
         self.session = session
         let nextView = session?.view
         if installedView !== nextView {
@@ -322,7 +417,7 @@ private final class ToolCardView: NSView {
         }
         // Keep WebKit in the view hierarchy so frame callbacks can run under the cover.
         session?.view.alphaValue = covered ? 0 : 1
-        if preparing && window?.isVisible == true {
+        if preparing && window?.isVisible == true && !visibleRect.isEmpty {
             spinner.startAnimation(nil)
         } else {
             spinner.stopAnimation(nil)
@@ -345,7 +440,7 @@ private final class ToolCardView: NSView {
     private func cachePreviewIfNeeded() {
         guard !deferPreview else { return }
         guard let session, session.documentRevision > 0,
-              window?.isVisible == true, !session.view.bounds.isEmpty else { return }
+              window?.isVisible == true, !visibleRect.isEmpty, !session.view.bounds.isEmpty else { return }
         let revision = session.documentRevision
         guard previewRevision != revision, captureInProgress != revision else { return }
         captureInProgress = revision
@@ -362,12 +457,12 @@ private final class ToolCardView: NSView {
         super.layout()
         let width = bounds.width
         let height = bounds.height
-        let footer = ToolCardLayout.footerHeight
+        let footer = ToolCardLayout.gap + ToolCardLayout.accentDepth
         surface.frame = NSRect(x: 0, y: footer, width: width, height: max(1, height - footer))
         // A tapered lip outside the web viewport, ending at the two lower tangents.
         let box = surface.frame
         let r = min(18, box.width / 2, box.height / 2)
-        let y = box.minY, w = box.width, depth: CGFloat = 3.5
+        let y = box.minY, w = box.width, depth = ToolCardLayout.accentDepth
         let lip = CGMutablePath()
         lip.move(to: CGPoint(x: 0, y: y + r))
         lip.addCurve(to: CGPoint(x: r, y: y - depth), control1: CGPoint(x: 0, y: y + 2),
@@ -385,7 +480,7 @@ private final class ToolCardView: NSView {
         let inset = ToolCardLayout.contentInset
         page.frame = surface.frame.insetBy(dx: inset, dy: inset)
         let viewportHeight = page.bounds.height
-        controls.frame = NSRect(x: (width - 122) / 2, y: 0, width: 122, height: 34)
+        controls.frame = NSRect(x: floor((width - 102) / 2), y: (ToolCardLayout.gap - 26) / 2, width: 102, height: 26)
         session?.view.frame = page.bounds
         preview.frame = page.bounds
         spinner.frame = NSRect(x: preview.isHidden ? (page.bounds.width - 16) / 2 : page.bounds.width - 27,
@@ -438,12 +533,12 @@ private final class ToolCardView: NSView {
         } else if !inside {
             pointerInPage = false
         }
-        let show = surface.frame.contains(point) || (showingControls && bounds.contains(point))
+        let show = visibleRect.contains(point) && (surface.frame.contains(point) || (showingControls && bounds.contains(point)))
         guard show != showingControls else { return }
         showingControls = show
         if show { controls.isHidden = false }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
             controls.animator().alphaValue = show ? 1 : 0
         } completionHandler: { [weak self] in
             guard let self, !self.showingControls else { return }

@@ -1,11 +1,21 @@
 import AppKit
 import SwiftUI
 
+private final class DesktopShade: NSPanel {
+    var dismiss: (() -> Void)?
+    override var canBecomeKey: Bool { false }
+    override func mouseDown(with event: NSEvent) { dismiss?() }
+    override func rightMouseDown(with event: NSEvent) { dismiss?() }
+}
+
 @MainActor
 final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store: ConfigurationStore
     private let panel: ToolPanel
     private let content: PanelContent
+    private let shade = DesktopShade(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: true)
+    private var activeTools: [UUID: WebTool] = [:]
     private let hotKey = ShortcutRegistration()
     private let notchFeedback = NotchFeedback()
     private var shortcutWarning: String?
@@ -43,6 +53,15 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.hasShadow = false
         panel.level = .statusBar
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        shade.isOpaque = false
+        shade.backgroundColor = NSColor.black.withAlphaComponent(0.36)
+        shade.hasShadow = false
+        shade.hidesOnDeactivate = false
+        shade.isReleasedWhenClosed = false
+        shade.collectionBehavior = panel.collectionBehavior
+        shade.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
+        shade.dismiss = { [weak self] in self?.hidePanel() }
+        content.requestSession = { [weak self] id in self?.prepareSession(id) }
         panel.onEscape = { [weak self] in self?.hidePanel() }
 
         connect(content.addTools, to: #selector(openSettings))
@@ -126,11 +145,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if settingsWindow != nil {
-            openSettings()
-        } else if !panel.isVisible {
-            togglePanel()
-        }
+        openSettings()
         return false
     }
 
@@ -231,6 +246,10 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard panel.isVisible else { return }
         if let screen = NSScreen.screens.first(where: { displayID($0) == activeDisplay }) {
             position(on: screen)
+            if shade.isVisible { shade.setFrame(screen.frame, display: true) }
+            content.layoutSubtreeIfNeeded()
+            for session in sessions.values { session.dashboardOverflow = content.canScroll }
+            content.refreshViewport()
         } else {
             if panel.attachedSheet == nil { hidePanel() }
         }
@@ -255,17 +274,16 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button {
             let menu = NSMenu()
-            menu.addItem(withTitle: AppBrand.name + " " + AppBrand.version, action: nil, keyEquivalent: "").isEnabled = false
-            menu.addItem(.separator())
+            menu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: "").target = self
             menu.addItem(withTitle: panel.isVisible ? "收起面板" : "展开面板",
                          action: #selector(togglePanel), keyEquivalent: "").target = self
             let copy = menu.addItem(withTitle: "复制 AI 脚本生成提示词", action: #selector(copyScriptPrompt), keyEquivalent: "")
             copy.target = self
             copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
             copy.toolTip = "粘贴给 AI，补充目标网址和常用操作，即可生成工具卡脚本"
-            menu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: "").target = self
             menu.addItem(withTitle: "检查更新…", action: #selector(checkAppUpdate), keyEquivalent: "").target = self
             menu.addItem(.separator())
+            menu.addItem(withTitle: AppBrand.name + " " + AppBrand.version, action: nil, keyEquivalent: "").isEnabled = false
             menu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)),
                          keyEquivalent: "").target = NSApp
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
@@ -288,14 +306,18 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showPanel(on screen: NSScreen, viaMenu: Bool) {
-        let enabled = store.value.tools.filter(\.enabled)
         position(on: screen)
         waitingForPanelEntry = viaMenu
         leaveSince = nil
         hoverSince = nil
         content.beginEntrance(fast: store.value.panel.hoverDelay < 0.20)
+        if store.value.panel.dimDesktop ?? true {
+            shade.setFrame(screen.frame, display: true)
+            shade.alphaValue = 1
+            shade.orderFrontRegardless()
+        }
         panel.orderFrontRegardless()
-        for tool in enabled { content.updateStatus(for: tool.id) }
+        content.refreshViewport()
         notchFeedback.end()
     }
 
@@ -305,10 +327,9 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let visible = screen.visibleFrame
         let top = min(visible.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
         let toolCount = store.value.tools.filter(\.enabled).count
-        let width = min(ToolCardLayout.preferredDeckWidth(for: toolCount), visible.width - 12)
-        let preferredHeight = (toolCount == 0 ? ToolCardLayout.emptyHeight : ToolCardLayout.cardHeight)
-            + 2 * ToolCardLayout.padding
-        let height = max(1, min(preferredHeight, top - visible.minY - 16).rounded(.down))
+        let size = ToolCardLayout.panelSize(count: toolCount, available: NSSize(
+            width: max(1, visible.width - 32), height: max(1, floor(top - visible.minY - 16))))
+        let width = size.width, height = size.height
         let center = activeTrigger?.bounds.midX ?? visible.midX
         let left = max(visible.minX + 6, min(center - width / 2, visible.maxX - width - 6))
         let frame = NSRect(x: left, y: top - height, width: width, height: height)
@@ -318,6 +339,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func hidePanel() {
         guard panel.attachedSheet == nil else { return }
         notchFeedback.cancel()
+        shade.orderOut(nil)
         panel.orderOut(nil)
         content.cancelEntrance()
         hoverBlocked = true
@@ -329,17 +351,19 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func prepareCards(on screen: NSScreen) {
         position(on: screen)
         let enabled = store.value.tools.filter(\.enabled)
-        for tool in enabled where sessions[tool.id] == nil && tool.url != nil {
-            let session = WebSession(tool: tool)
-            let id = tool.id
-            session.onStatusChange = { [weak self] in self?.content.updateStatus(for: id) }
-            sessions[id] = session
-        }
+        activeTools = Dictionary(uniqueKeysWithValues: enabled.map { ($0.id, $0) })
         content.present(enabled, sessions: sessions, transparency: store.value.panel.transparency)
-        for tool in enabled {
-            guard let session = sessions[tool.id], let url = tool.url else { continue }
-            session.refreshForPresentation(entryURL: url)
-        }
+    }
+
+    private func prepareSession(_ id: UUID) -> WebSession? {
+        guard let tool = activeTools[id], let url = tool.url else { return nil }
+        let session = sessions[id] ?? WebSession(tool: tool)
+        sessions[id] = session
+        session.onStatusChange = { [weak self] in self?.content.updateStatus(for: id) }
+        session.dashboardOverflow = content.canScroll
+        session.onScrollBoundary = { [weak self] delta in self?.content.scrollDashboard(by: delta, from: id) }
+        session.refreshForPresentation(entryURL: url)
+        return session
     }
 
     @objc private func openSettings() {

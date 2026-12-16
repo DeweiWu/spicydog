@@ -74,6 +74,7 @@ struct PanelPreferences: Codable, Equatable {
     var hoverDelay = 0.25
     var autoHide = true
     var hideDelay = 0.50
+    var dimDesktop: Bool?
     var glassTransparency: Double?
     var transparency: Double { min(0.8, max(0, glassTransparency ?? 0.25)) }
     var shortcut: PanelShortcut?
