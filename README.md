@@ -8,6 +8,7 @@ Hover over the notch to see your calendar, tasks, and headlines side by side. Mo
   <a href="https://github.com/nimingzhang/spicydog/releases/latest/download/SpicyDog.dmg"><strong>Download SpicyDog.dmg ↓</strong></a> ·
   <a href="https://github.com/nimingzhang/spicydog/releases">Releases</a> ·
   <a href="plugins/">Scripts</a><br>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a><br>
   <sub>Apple silicon · macOS 13 or later · On Macs without a notch, use the menu bar icon or a keyboard shortcut.</sub>
 </p>
 
@@ -57,3 +58,7 @@ Install Apple Command Line Tools and Python 3, then run `./build.sh` from the re
 [Build and release guide (Chinese)](RELEASE.md)
 
 </details>
+
+## License
+
+SpicyDog’s code, scripts, examples, and documentation text are available under the [MIT License](LICENSE). The [name, logo, mascot, and brand artwork](BRAND.md) are excluded. Third-party components retain their own licenses.

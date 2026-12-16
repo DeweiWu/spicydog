@@ -8,6 +8,7 @@
   <a href="https://github.com/nimingzhang/spicydog/releases/latest/download/SpicyDog.dmg"><strong>下载 SpicyDog.dmg ↓</strong></a> ·
   <a href="https://github.com/nimingzhang/spicydog/releases">版本记录</a> ·
   <a href="plugins/">脚本库</a><br>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a><br>
   <sub>Apple 芯片 · macOS 13 及以上 · 无刘海也可通过菜单栏或快捷键展开</sub>
 </p>
 
@@ -57,3 +58,7 @@
 [构建与发布](RELEASE.md)
 
 </details>
+
+## 开源协议
+
+辣狗的代码、脚本、示例和文档文字采用 [MIT 协议](LICENSE)。[品牌名称、标志、吉祥物及原创品牌插画](BRAND.md)不在授权范围内。第三方组件遵循各自的许可协议。
