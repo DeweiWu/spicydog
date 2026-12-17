@@ -19,13 +19,11 @@
 
   if (document.getElementById(ROOT_ID) || document.getElementById(FAB_ID)) return;
 
-  var CODE_HINT = /验证码|校验码|动态码|安全码|登录码|确认码|verification\s*code|security\s*code|one[-\s]?time(?:\s*(?:pass(?:word|code)?|code|pin))?|otp|passcode|login\s*code|access\s*code|auth(?:entication)?\s*code|2fa|two[-\s]?factor/i;
-  var CODE_NEAR = /(?:验证码|校验码|动态码|安全码|登录码|确认码|code|otp|passcode|pin)\s*[:：是为]?\s*([0-9]{4,8})\b|\b([0-9]{4,8})\s*(?:是您的|为您的)?(?:验证码|校验码|动态码|安全码|登录码)/i;
+  var CODE_HINT = /验证码|校验码|动态码|安全码|登录码|确认码|\b(?:verification\s*code|security\s*code|one[-\s]?time(?:\s*(?:pass(?:word|code)?|code|pin))?|otp|passcode|login\s*code|access\s*code|auth(?:entication)?\s*code|2fa|two[-\s]?factor)\b/i;
+  var CODE_NEAR = /(?:(验证码|校验码|动态码|安全码|登录码|确认码)|\b(verification\s+code|security\s+code|login\s+code|access\s+code|auth(?:entication)?\s+code|one[-\s]?time(?:\s+(?:pass(?:word|code)?|code|pin))?|otp|passcode|2fa\s+code|code|pin)\b)\s*(?:[:：]|\bis\b|是为|为|是)?\s*([0-9]{4,8})\b|\b([0-9]{4,8})\s*(?:是您的|为您的)?(?:验证码|校验码|动态码|安全码|登录码|确认码)/gi;
+  var NON_CODE_PREFIX = /(?:^|[\s(\[{\/,:;\-])(?:zip|postal|post|promo|coupon|discount|error|status|area|referral|bar|country|currency|hs|swift|sort|routing|tracking|order|invoice|confirmation|exit|return|http|gift|voucher|invite)\s*[-_]?\s*$/i;
   var CODE_LOOSE = /\b([0-9]{4,8})\b/g;
   var YEAR_RE = /^(?:202[0-9])$/;
-  var MONEYISH = /(?:¥|￥|\$|€|£)\s*[0-9]|[0-9]+(?:\.[0-9]+)?\s*(?:元|USD|CNY|RMB)/i;
-  var DATEISH = /(?:0?[1-9]|1[0-2])[\/.\-](?:0?[1-9]|[12][0-9]|3[01])|(?:19|20)\d{2}[\/.\-](?:0?[1-9]|1[0-2])/;
-  var LONG_ORDER = /\b\d{10,}\b/;
 
   var viewMode = loadMode();
   var filter = loadFilter();
@@ -112,6 +110,16 @@
     return rect.width > 0 && rect.height > 0;
   }
 
+  function withGmailLayout(fn) {
+    var had = document.body && document.body.classList.contains('sd-gr-active');
+    if (had) document.body.classList.remove('sd-gr-active');
+    try {
+      return fn();
+    } finally {
+      if (had) document.body.classList.add('sd-gr-active');
+    }
+  }
+
   function isComposeOrAuthSurface() {
     var auth = document.querySelector('form[action*="ServiceLogin"], #identifierId, input[name="password"]');
     if (auth && isVisible(auth)) return true;
@@ -121,16 +129,28 @@
     return false;
   }
 
+  function isSingleMailHash(hash) {
+    return /^#(?:inbox|all|sent|starred|imp|snoozed|drafts|trash|spam|label\/[^/]+|category\/[^/]+|search\/[^/]+)\/[A-Za-z0-9_-]+/i.test(hash || '');
+  }
+
   function isInboxListView() {
-    if (isComposeOrAuthSurface()) return false;
+    var hash = location.hash || '';
+    if (isSingleMailHash(hash)) return false;
     var rows = document.querySelectorAll('tr.zA');
     if (!rows.length) return false;
-    var hash = location.hash || '';
-    if (/#inbox\/[A-Za-z0-9]+|#label\/[^/]+\/[A-Za-z0-9]+|#all\/[A-Za-z0-9]+/.test(hash)) {
-      var openThread = document.querySelector('.nH.if .h7, .adn.ads .ii');
-      if (openThread && !document.querySelector('table.F.cf.zt, div[role="main"] table.F')) return false;
-    }
-    return true;
+    return withGmailLayout(function () {
+      if (isComposeOrAuthSurface()) return false;
+      var details = document.querySelectorAll('[role="main"] [data-message-id], [role="main"] .adn, .nH.if .h7, .adn.ads .ii');
+      for (var i = 0; i < details.length; i++) {
+        if (isVisible(details[i])) return false;
+      }
+      var tables = document.querySelectorAll('table.F.cf.zt, div[role="main"] table.F');
+      if (!tables.length) return false;
+      for (var j = 0; j < tables.length; j++) {
+        if (isVisible(tables[j])) return true;
+      }
+      return false;
+    });
   }
 
   function textOf(node) {
@@ -187,11 +207,34 @@
     return textOf(row.querySelector('.xW, td.xW'));
   }
 
+  function accountBase() {
+    var m = (location.pathname || '').match(/^\/mail\/u\/\d+\//);
+    return 'https://mail.google.com' + (m ? m[0] : '/mail/u/0/');
+  }
+
+  function cleanThreadId(raw) {
+    if (!raw) return '';
+    var s = String(raw).trim();
+    if (!s || s.charAt(0) === ':') return '';
+    if (s.charAt(0) === '#') s = s.slice(1);
+    if (/^thread-[fa]:/i.test(s)) return '';
+    return /^[A-Za-z0-9_-]+$/.test(s) ? s : '';
+  }
+
+  function pickAttrFromRow(row, attr) {
+    var direct = row.getAttribute(attr);
+    if (direct) return direct;
+    var child = row.querySelector('[' + attr + ']');
+    return child ? child.getAttribute(attr) : '';
+  }
+
   function pickThreadId(row) {
-    return row.getAttribute('data-legacy-thread-id') ||
-      row.getAttribute('data-thread-id') ||
-      row.getAttribute('data-legacy-last-message-id') ||
-      row.id || '';
+    var attrs = ['data-legacy-thread-id', 'data-thread-id', 'data-legacy-last-message-id'];
+    for (var i = 0; i < attrs.length; i++) {
+      var id = cleanThreadId(pickAttrFromRow(row, attrs[i]));
+      if (id) return id;
+    }
+    return cleanThreadId(row.id);
   }
 
   function safeGmailUrl(href) {
@@ -210,10 +253,10 @@
     var link = row.querySelector('a[href*="#inbox/"], a[href*="#all/"], a[href*="#label/"]');
     var fromLink = safeGmailUrl(link && link.href);
     if (fromLink) return fromLink;
-    if (threadId && /^[A-Za-z0-9:_-]+$/.test(threadId)) {
-      return 'https://mail.google.com/mail/u/0/#inbox/' + encodeURIComponent(threadId).replace(/%3A/gi, ':');
+    if (threadId && /^[A-Za-z0-9_-]+$/.test(threadId)) {
+      return accountBase() + '#inbox/' + encodeURIComponent(threadId);
     }
-    return 'https://mail.google.com/mail/u/0/#inbox';
+    return accountBase() + '#inbox';
   }
 
   function isVipMail(sender, subject) {
@@ -222,24 +265,38 @@
     return vipKeywords.some(function (k) { return hay.indexOf(String(k).toLowerCase()) !== -1; });
   }
 
-  function looksLikeFalsePositive(code, context) {
+  function looksLikeFalsePositive(code, context, idx) {
     if (YEAR_RE.test(code)) return true;
-    if (code.length >= 8 && LONG_ORDER.test(context) && !CODE_HINT.test(context)) return true;
-    if (MONEYISH.test(context) && !CODE_HINT.test(context)) {
-      var around = context.match(new RegExp('.{0,12}' + code + '.{0,12}'));
-      if (around && /(?:¥|￥|\$|元|USD|CNY)/.test(around[0])) return true;
-    }
-    if (DATEISH.test(context) && !CODE_HINT.test(context) && code.length <= 4) return true;
+    var pos = typeof idx === 'number' && idx >= 0 ? idx : context.indexOf(code);
+    var before = pos >= 0 ? context.slice(Math.max(0, pos - 18), pos) : '';
+    var after = pos >= 0 ? context.slice(pos + code.length, pos + code.length + 18) : '';
+    // 金额：$1234 / ¥1234 / USD 1234 / 1234元 / 1234.00
+    if (/(?:¥|￥|\$|€|£|\b(?:USD|CNY|RMB|EUR|GBP))\s*$/i.test(before)) return true;
+    if (/^\s*(?:\.\d{1,2}\b|元|(?:USD|CNY|RMB|EUR|GBP)\b)/i.test(after)) return true;
+    // 日期：2026-12-18 / 12/18/2026 / 2026.12.18
+    if (/(?:^|[^\d])\d{1,4}[\/.\-]$/.test(before) || /^[\/.\-]\d{1,4}(?:[^\d]|$)/.test(after)) return true;
+    // 电话段或连字符号段（如 400-1234-5678）
+    if (/\d[-+]$/.test(before) || /^[-+]\d/.test(after)) return true;
+    // 电话 / 订单 / 邮编 / 优惠码 / 错误码等非验证码前缀
+    if (/(?:tel|phone|fax|ext|call|\+|订单号?|单号|运单号?|快递|order|invoice|tracking|shipment|zip|postal|postcode|promo|coupon|discount|error|status|area|ref(?:erence)?|ticket|case)\s*[#:：\-]?\s*$/i.test(before)) return true;
     return false;
   }
 
   function extractCode(subject, snippet) {
     var context = (subject + ' ' + snippet).replace(/\u00a0/g, ' ');
     if (!context.trim()) return null;
-    var near = context.match(CODE_NEAR);
-    if (near) {
-      var codeNear = near[1] || near[2];
-      if (codeNear && !looksLikeFalsePositive(codeNear, context)) return codeNear;
+    CODE_NEAR.lastIndex = 0;
+    var near;
+    while ((near = CODE_NEAR.exec(context))) {
+      var enKw = near[2] || '';
+      var codeNear = near[3] || near[4];
+      if (!codeNear) continue;
+      if (enKw) {
+        var beforeKw = context.slice(Math.max(0, near.index - 24), near.index);
+        if (NON_CODE_PREFIX.test(beforeKw)) continue;
+      }
+      var codeIdx = near.index + near[0].lastIndexOf(codeNear);
+      if (!looksLikeFalsePositive(codeNear, context, codeIdx)) return codeNear;
     }
     if (!CODE_HINT.test(context)) return null;
     var best = null;
@@ -247,13 +304,15 @@
     var m;
     while ((m = CODE_LOOSE.exec(context))) {
       var code = m[1];
-      if (looksLikeFalsePositive(code, context)) continue;
       var idx = m.index;
-      var windowText = context.slice(Math.max(0, idx - 40), idx + code.length + 40);
-      if (!CODE_HINT.test(windowText) && !CODE_HINT.test(context)) continue;
-      var score = (CODE_HINT.test(windowText) ? 4 : 0) +
+      if (looksLikeFalsePositive(code, context, idx)) continue;
+      var windowText = context.slice(Math.max(0, idx - 36), idx + code.length + 36);
+      if (!CODE_HINT.test(windowText)) continue;
+      var beforeLoose = context.slice(Math.max(0, idx - 24), idx);
+      if (NON_CODE_PREFIX.test(beforeLoose)) continue;
+      var score = 4 +
         (code.length === 6 ? 3 : (code.length === 4 || code.length === 8 ? 2 : 1)) +
-        (/验证码|otp|code/i.test(windowText) ? 2 : 0);
+        (/验证码|\botp\b|\bcode\b/i.test(windowText) ? 2 : 0);
       if (!best || score > best.score) best = { code: code, score: score };
     }
     return best ? best.code : null;
@@ -333,6 +392,7 @@
       + '--sd-gr-chip:#2a2b30;--sd-gr-shadow:0 12px 32px rgba(0,0,0,.35)}}'
       + '#' + ROOT_ID + '{box-sizing:border-box;position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;'
       + 'font:13px/1.45 var(--sd-gr-sans);color:var(--sd-gr-text);'
+      + 'background:var(--sd-gr-bg);'
       + 'background:linear-gradient(180deg,var(--sd-gr-bg),color-mix(in srgb,var(--sd-gr-bg) 88%,#000 12%));'
       + 'padding:10px 10px 8px;overflow:hidden}'
       + '#' + ROOT_ID + ' *,#' + ROOT_ID + ' *::before,#' + ROOT_ID + ' *::after{box-sizing:border-box}'
@@ -379,6 +439,7 @@
       + '#' + ROOT_ID + ' .sd-gr-vip-tag button{appearance:none;border:0;cursor:pointer;background:transparent;color:inherit;'
       + 'font:700 12px/1 var(--sd-gr-sans);padding:0;opacity:.75}'
       + '#' + ROOT_ID + ' .sd-gr-code-card{flex-shrink:0;margin-bottom:8px;padding:12px;border-radius:16px;'
+      + 'background:var(--sd-gr-card);'
       + 'background:radial-gradient(120% 120% at 100% 0%, rgba(26,115,232,.18), transparent 55%),'
       + 'linear-gradient(160deg,var(--sd-gr-card),color-mix(in srgb,var(--sd-gr-card) 86%, var(--sd-gr-accent) 14%));'
       + 'box-shadow:var(--sd-gr-shadow), inset 0 0 0 1px var(--sd-gr-line)}'
@@ -418,7 +479,9 @@
       + '#' + ROOT_ID + ' .sd-gr-tag.code{background:var(--sd-gr-code-soft);color:var(--sd-gr-code)}'
       + '#' + ROOT_ID + ' .sd-gr-tag.unread{background:var(--sd-gr-accent-soft);color:var(--sd-gr-accent)}'
       + '#' + ROOT_ID + ' .sd-gr-empty{flex:1;min-height:140px;display:grid;place-items:center;text-align:center;padding:18px 12px;'
-      + 'border-radius:16px;background:color-mix(in srgb,var(--sd-gr-card) 70%, transparent);box-shadow:inset 0 0 0 1px var(--sd-gr-line)}'
+      + 'border-radius:16px;background:var(--sd-gr-card);background:color-mix(in srgb,var(--sd-gr-card) 70%, transparent);box-shadow:inset 0 0 0 1px var(--sd-gr-line)}'
+      + '#' + ROOT_ID + ' .sd-gr-content{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}'
+      + '#' + ROOT_ID + ' .sd-gr-end{padding:10px 6px 4px;text-align:center;font-size:11px;color:var(--sd-gr-muted)}'
       + '#' + ROOT_ID + ' .sd-gr-empty .sd-gr-empty-ico{width:42px;height:42px;border-radius:14px;margin:0 auto 10px;display:grid;place-items:center;background:var(--sd-gr-chip);font-size:20px}'
       + '#' + ROOT_ID + ' .sd-gr-empty strong{display:block;font-size:13px;margin-bottom:4px}'
       + '#' + ROOT_ID + ' .sd-gr-empty span{font-size:11px;color:var(--sd-gr-muted)}'
@@ -489,10 +552,12 @@
   function applyChrome() {
     injectStyle();
     var fab = ensureFab();
-    var active = viewMode === 'radar' && isInboxListView();
+    var inInbox = isInboxListView();
+    var active = viewMode === 'radar' && inInbox;
+    var showFab = viewMode === 'native' && inInbox;
     document.body.classList.toggle('sd-gr-active', active);
-    document.body.classList.toggle('sd-gr-native', viewMode === 'native');
-    fab.classList.toggle('sd-gr-fab-show', viewMode === 'native');
+    document.body.classList.toggle('sd-gr-native', showFab);
+    fab.classList.toggle('sd-gr-fab-show', showFab);
     var root = document.getElementById(ROOT_ID);
     if (root) root.style.display = active ? 'flex' : 'none';
   }
@@ -607,6 +672,64 @@
     return btn;
   }
 
+  var lastSettingsSig = '';
+
+  function ensureShell() {
+    var root = document.getElementById(ROOT_ID);
+    if (root && root._sdParts) return root;
+    if (root) root.remove();
+    root = el('main', { id: ROOT_ID, role: 'main', 'aria-label': 'Gmail 邮件雷达' });
+
+    var subtitle = el('span', { text: '收件箱同步中' });
+    var settingsBtn = el('button', {
+      type: 'button',
+      className: 'sd-gr-iconbtn',
+      title: 'VIP 设置',
+      'aria-label': 'VIP 设置',
+      'aria-pressed': 'false',
+      text: '⚙',
+      onClick: function () { settingsOpen = !settingsOpen; render(true); }
+    });
+    var top = el('div', { className: 'sd-gr-top' }, [
+      el('div', { className: 'sd-gr-brand' }, [
+        el('div', { className: 'sd-gr-mark', text: 'G' }),
+        el('div', { className: 'sd-gr-titles' }, [
+          el('strong', { text: '邮件雷达' }),
+          subtitle
+        ])
+      ]),
+      settingsBtn,
+      el('button', {
+        type: 'button',
+        className: 'sd-gr-iconbtn',
+        title: '切回原版 Gmail',
+        'aria-label': '切回原版 Gmail',
+        text: '⇄',
+        onClick: function () { setMode('native'); }
+      })
+    ]);
+
+    var filters = el('div', { className: 'sd-gr-filters', role: 'tablist', 'aria-label': '筛选' });
+    var settings = el('div', { className: 'sd-gr-settings' });
+    var content = el('div', { className: 'sd-gr-content' });
+    var scanCount = el('span', { text: '已扫描 0 封' });
+    var foot = el('div', { className: 'sd-gr-foot' }, [
+      scanCount,
+      el('button', {
+        type: 'button',
+        className: 'sd-gr-linkbtn',
+        text: '在浏览器打开收件箱',
+        onClick: function (e) { openExternal(accountBase() + '#inbox', e); }
+      })
+    ]);
+
+    root.append(top, filters, settings, content, foot);
+    root._sdParts = { subtitle: subtitle, settingsBtn: settingsBtn, filters: filters, settings: settings, content: content, scanCount: scanCount };
+    lastSettingsSig = '';
+    document.documentElement.append(root);
+    return root;
+  }
+
   function render(force) {
     if (!isInboxListView()) {
       teardownRadarDom(false);
@@ -624,45 +747,17 @@
     }
     lastFingerprint = fingerprint;
 
-    var root = document.getElementById(ROOT_ID);
-    if (!root) {
-      root = el('main', { id: ROOT_ID, role: 'main', 'aria-label': 'Gmail 邮件雷达' });
-      document.documentElement.append(root);
-    }
-    root.replaceChildren();
+    var root = ensureShell();
+    var parts = root._sdParts;
 
     var c = counts(mails);
     var list = filtered(mails);
-    var codeMail = topCodeMail(mails);
+    var codeMail = topCodeMail(list);
 
-    var top = el('div', { className: 'sd-gr-top' });
-    top.append(el('div', { className: 'sd-gr-brand' }, [
-      el('div', { className: 'sd-gr-mark', text: 'G' }),
-      el('div', { className: 'sd-gr-titles' }, [
-        el('strong', { text: '邮件雷达' }),
-        el('span', { text: c.unread ? (c.unread + ' 封未读') : '收件箱同步中' })
-      ])
-    ]));
-    top.append(el('button', {
-      type: 'button',
-      className: 'sd-gr-iconbtn',
-      title: 'VIP 设置',
-      'aria-label': 'VIP 设置',
-      'aria-pressed': settingsOpen ? 'true' : 'false',
-      text: '⚙',
-      onClick: function () { settingsOpen = !settingsOpen; render(true); }
-    }));
-    top.append(el('button', {
-      type: 'button',
-      className: 'sd-gr-iconbtn',
-      title: '切回原版 Gmail',
-      'aria-label': '切回原版 Gmail',
-      text: '⇄',
-      onClick: function () { setMode('native'); }
-    }));
-    root.append(top);
+    parts.subtitle.textContent = c.unread ? (c.unread + ' 封未读') : '收件箱同步中';
+    parts.settingsBtn.setAttribute('aria-pressed', settingsOpen ? 'true' : 'false');
 
-    var filters = el('div', { className: 'sd-gr-filters', role: 'tablist', 'aria-label': '筛选' });
+    parts.filters.replaceChildren();
     var tabs = [
       ['all', '全部', c.all],
       ['code', '验证码', c.code],
@@ -670,7 +765,7 @@
       ['unread', '未读', c.unread]
     ];
     tabs.forEach(function (tab) {
-      filters.append(el('button', {
+      parts.filters.append(el('button', {
         type: 'button',
         className: 'sd-gr-chip',
         role: 'tab',
@@ -681,73 +776,69 @@
         el('span', { className: 'sd-gr-badge', text: String(tab[2]) })
       ]));
     });
-    root.append(filters);
 
-    var settings = el('div', { className: 'sd-gr-settings' + (settingsOpen ? ' open' : '') });
-    if (settingsOpen) renderSettings(settings);
-    root.append(settings);
+    parts.settings.className = 'sd-gr-settings' + (settingsOpen ? ' open' : '');
+    var settingsSig = settingsOpen + '|' + vipKeywords.join('|');
+    if (settingsOpen) {
+      var existingInput = parts.settings.querySelector('input');
+      var preserveInput = existingInput && (document.activeElement === existingInput || existingInput.value.trim() !== '');
+      if (settingsSig !== lastSettingsSig || (!preserveInput && !existingInput)) {
+        renderSettings(parts.settings);
+        lastSettingsSig = settingsSig;
+      }
+    } else if (settingsSig !== lastSettingsSig) {
+      parts.settings.replaceChildren();
+      lastSettingsSig = settingsSig;
+    }
 
-    var showCode = !!(codeMail && (
-      filter === 'all' ||
-      filter === 'code' ||
-      (filter === 'unread' && codeMail.unread) ||
-      (filter === 'vip' && codeMail.vip)
-    ));
-    if (showCode) root.append(renderCodeCard(codeMail));
+    parts.content.replaceChildren();
+    var showCode = !!codeMail;
+    if (showCode) parts.content.append(renderCodeCard(codeMail));
 
     var scroller = el('div', { className: 'sd-gr-list' });
     var listForRows = list;
     if (showCode && codeMail) {
       listForRows = list.filter(function (m) {
-        return !(m.threadId && codeMail.threadId && m.threadId === codeMail.threadId) &&
+        return m !== codeMail &&
+          !(m.threadId && codeMail.threadId && m.threadId === codeMail.threadId) &&
           !(m.code && codeMail.code && m.code === codeMail.code && m.subject === codeMail.subject);
       });
     }
     if (!listForRows.length) {
-      var copy = emptyCopy();
-      scroller.append(el('div', { className: 'sd-gr-empty' }, [
-        el('div', {}, [
-          el('div', { className: 'sd-gr-empty-ico', text: '✉️' }),
-          el('strong', { text: copy.title }),
-          el('span', { text: copy.desc })
-        ])
-      ]));
+      if (showCode) {
+        scroller.append(el('div', { className: 'sd-gr-end', text: '以上为全部匹配邮件' }));
+      } else {
+        var copy = emptyCopy();
+        scroller.append(el('div', { className: 'sd-gr-empty' }, [
+          el('div', {}, [
+            el('div', { className: 'sd-gr-empty-ico', text: '✉️' }),
+            el('strong', { text: copy.title }),
+            el('span', { text: copy.desc })
+          ])
+        ]));
+      }
     } else {
       listForRows.slice(0, 40).forEach(function (mail) { scroller.append(renderMailRow(mail)); });
     }
-    root.append(scroller);
-
-    root.append(el('div', { className: 'sd-gr-foot' }, [
-      el('span', { text: '已扫描 ' + mails.length + ' 封' }),
-      el('button', {
-        type: 'button',
-        className: 'sd-gr-linkbtn',
-        text: '在浏览器打开收件箱',
-        onClick: function (e) { openExternal('https://mail.google.com/mail/u/0/#inbox', e); }
-      })
-    ]));
+    parts.content.append(scroller);
+    parts.scanCount.textContent = '已扫描 ' + mails.length + ' 封';
 
     applyChrome();
   }
 
   function teardownRadarDom(removeStyle) {
     document.body.classList.remove('sd-gr-active');
+    document.body.classList.remove('sd-gr-native');
     var root = document.getElementById(ROOT_ID);
     if (root) root.remove();
-    if (viewMode !== 'native') {
-      var fab = document.getElementById(FAB_ID);
-      if (fab) fab.remove();
-      document.body.classList.remove('sd-gr-native');
-    } else {
-      var fab2 = ensureFab();
-      document.body.classList.add('sd-gr-native');
-      fab2.classList.add('sd-gr-fab-show');
-    }
+    var fab = document.getElementById(FAB_ID);
+    if (fab) fab.classList.remove('sd-gr-fab-show');
     if (removeStyle) {
       var st = document.getElementById(STYLE_ID);
       if (st) st.remove();
     }
     lastFingerprint = '';
+    lastSettingsSig = '';
   }
 
   function scheduleRender() {
@@ -755,10 +846,31 @@
     debounceTimer = window.setTimeout(function () { render(false); }, 180);
   }
 
+  function isOwnNode(node) {
+    if (!node) return false;
+    var elem = node.nodeType === 1 ? node : node.parentElement;
+    return !!(elem && elem.closest && elem.closest('#' + ROOT_ID + ', #' + FAB_ID + ', #' + STYLE_ID));
+  }
+
+  function isIgnoredMutation(m) {
+    if (isOwnNode(m.target)) return true;
+    if (m.type === 'attributes' && m.target === document.body && m.attributeName === 'class') return true;
+    return false;
+  }
+
   function startObserver() {
     if (observer) return;
-    observer = new MutationObserver(function () { scheduleRender(); });
-    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    observer = new MutationObserver(function (records) {
+      if (records.every(isIgnoredMutation)) return;
+      scheduleRender();
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden']
+    });
   }
 
   function boot() {
@@ -777,7 +889,6 @@
 
   injectStyle();
   ensureFab();
-  if (viewMode === 'native') document.body.classList.add('sd-gr-native');
   bootTimer = window.setInterval(boot, 250);
   boot();
   window.addEventListener('hashchange', function () { scheduleRender(); });

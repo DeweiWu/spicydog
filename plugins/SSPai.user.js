@@ -150,7 +150,17 @@
     }
   }
 
-  function absorbApi(list) {
+  function parseCount(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string' && v.trim() !== '') {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    return null;
+  }
+
+  function absorbApi(list, targetApi, targetOrder) {
+    let added = 0;
     for (const a of list) {
       if (!a || typeof a !== 'object') continue;
       const id = Number(a.id);
@@ -160,19 +170,20 @@
       const slug = typeof a.slug === 'string' ? a.slug.trim() : '';
       const isPrime = /^[A-Za-z0-9_-]+$/.test(slug) && slug !== '';
       const key = isPrime ? 'prime:' + slug : 'post:' + id;
-      if (!state.api.has(key)) state.apiOrder.push(key);
-      state.api.set(key, {
+      if (!targetApi.has(key)) targetOrder.push(key);
+      targetApi.set(key, {
         key,
         url: 'https://sspai.com/' + (isPrime ? 'prime/story/' + slug : 'post/' + id),
         title,
         author: clean(a.author && a.author.nickname),
         time: fmtTime(Number(a.released_time)),
         tag: clean(a.corner && a.corner.name),
-        likes: Number.isFinite(Number(a.like_count)) ? Number(a.like_count) : null,
-        comments: Number.isFinite(Number(a.comment_count)) ? Number(a.comment_count) : null,
-        
+        likes: parseCount(a.like_count),
+        comments: parseCount(a.comment_count),
       });
+      added++;
     }
+    return added;
   }
 
   function merge() {
@@ -212,17 +223,24 @@
     setBusy(true);
     try {
       const now = Math.floor(Date.now() / 1000);
-      if (force) { state.api.clear(); state.apiOrder.length = 0; }
+      const nextApi = force ? new Map() : new Map(state.api);
+      const nextOrder = force ? [] : state.apiOrder.slice();
+      let absorbed = 0;
       for (let page = 0; page < MAX_PAGES; page++) {
         const list = await fetchPage(page * 10, now);
-        absorbApi(list);
-        state.dom = scrapeDom();
+        if (!list.length) break;
+        absorbed += absorbApi(list, nextApi, nextOrder);
+        if (absorbed > 0 && nextApi.size > 0) {
+          state.api = nextApi;
+          state.apiOrder = nextOrder;
+          state.fetchedAt = Date.now();
+        }
+        const dom = scrapeDom();
+        if (dom.length) state.dom = dom;
         merge();
         if (state.rendered) renderList();
-        if (!list.length) break;
         if (state.items.length >= TARGET && page >= 1) break;
       }
-      state.fetchedAt = Date.now();
     } finally {
       state.loading = false;
       setBusy(false);
@@ -255,7 +273,8 @@
     refreshBtn.append(icon(ICON_REFRESH));
     refreshBtn.addEventListener('click', async () => {
       if (state.loading) return;
-      state.dom = scrapeDom();
+      const dom = scrapeDom();
+      if (dom.length) state.dom = dom;
       await loadApi(true);
       merge();
       renderList();
@@ -289,9 +308,17 @@
     return s;
   }
 
-  function renderList() {
+  let lastListFingerprint = '';
+  function itemsFingerprint(items) {
+    return items.map((it) => [it.url, it.title, it.author, it.time, it.likes ?? '', it.comments ?? '', it.tag].join('\u001f')).join('\u001e');
+  }
+
+  function renderList(force) {
     const items = state.items;
     if (!items.length) return;
+    const fp = itemsFingerprint(items);
+    if (!force && fp === lastListFingerprint && listEl.childElementCount > 0) return;
+    lastListFingerprint = fp;
     listEl.replaceChildren();
     items.forEach((it, i) => {
       const row = el('article', 'sd-item' + (i < 3 ? ' sd-top' : ''));
@@ -299,6 +326,8 @@
       const body = el('div', 'sd-body');
       const a = el('a', 'sd-title', it.title);
       a.href = it.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
       a.title = it.title;
       a.addEventListener('click', (e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -356,11 +385,12 @@
   }
 
   const CSS = `
-html.sd-sspai-on:not(.sd-sspai-original),html.sd-sspai-on:not(.sd-sspai-original) body{margin:0!important;padding:0!important;overflow:hidden!important;background:#fbfaf8}
-html.sd-sspai-on:not(.sd-sspai-original) body>:not(#sd-sspai):not(#sd-sspai-style){display:none!important}
+html.sd-sspai-on:not(.sd-sspai-original):not(.sd-sspai-away),html.sd-sspai-on:not(.sd-sspai-original):not(.sd-sspai-away) body{margin:0!important;padding:0!important;overflow:hidden!important;background:#fbfaf8}
+html.sd-sspai-on:not(.sd-sspai-original):not(.sd-sspai-away) body>:not(#sd-sspai):not(#sd-sspai-style){display:none!important}
 html.sd-sspai-on .sd-back{display:none}
-html.sd-sspai-original body>.sd-back{display:block}
+html.sd-sspai-original:not(.sd-sspai-away) body>.sd-back{display:block}
 html.sd-sspai-original #sd-sspai{display:none!important}
+html.sd-sspai-away #sd-sspai,html.sd-sspai-away body>.sd-back{display:none!important}
 #sd-sspai{--bg:#fbfaf8;--fg:#1b1b1d;--sub:#6b6b70;--meta:#6f6f75;--line:rgba(27,27,29,.08);--red:#d7191a;--red-soft:rgba(215,25,26,.07);--badge-bg:rgba(215,25,26,.08);--badge-fg:#c0151a;--prime-bg:rgba(150,110,30,.1);--prime-fg:#8a6116;--head-bg:rgba(251,250,248,.92);
  position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);
  font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
@@ -415,7 +445,7 @@ html.sd-sspai-original #sd-sspai{display:none!important}
  #sd-sspai .sd-stats{gap:6px}
 }
 @media (prefers-color-scheme:dark){
- html.sd-sspai-on:not(.sd-sspai-original),html.sd-sspai-on:not(.sd-sspai-original) body{background:#17171a}
+ html.sd-sspai-on:not(.sd-sspai-original):not(.sd-sspai-away),html.sd-sspai-on:not(.sd-sspai-original):not(.sd-sspai-away) body{background:#17171a}
  #sd-sspai{--bg:#17171a;--fg:#ececee;--sub:#9a9aa2;--meta:#a0a0a8;--line:rgba(255,255,255,.08);--red:#ff5a5c;--red-soft:rgba(255,90,92,.1);--badge-bg:rgba(255,90,92,.14);--badge-fg:#ff7b7d;--prime-bg:rgba(226,184,92,.14);--prime-fg:#e2b85c;--head-bg:rgba(23,23,26,.92)}
  #sd-sspai .sd-logo{background:#d7191a;box-shadow:0 1px 2px rgba(0,0,0,.4)}
 }
@@ -424,10 +454,45 @@ html.sd-sspai-original #sd-sspai{display:none!important}
   // ---------- 启动：等待 SPA 渲染 ----------
   let debounce = null;
   let apiStarted = false;
-  const observer = new MutationObserver(() => {
+  function isOwnNode(node) {
+    if (!node) return false;
+    const elem = node.nodeType === 1 ? node : node.parentElement;
+    return !!(elem && elem.closest && elem.closest('#sd-sspai, .sd-back, #sd-sspai-style'));
+  }
+  function isOwnMutation(m) {
+    if (isOwnNode(m.target)) return true;
+    if (m.type === 'childList' && (m.addedNodes.length || m.removedNodes.length)) {
+      const nodes = [...m.addedNodes, ...m.removedNodes];
+      if (nodes.every(isOwnNode)) return true;
+    }
+    return false;
+  }
+  const observer = new MutationObserver((records) => {
+    if (records.every(isOwnMutation)) return;
     clearTimeout(debounce);
     debounce = setTimeout(tick, 180);
   });
+
+  function syncRoute() {
+    const onHome = location.pathname === '/';
+    if (!state.rendered) {
+      if (onHome) tick();
+      return;
+    }
+    document.documentElement.classList.toggle('sd-sspai-away', !onHome);
+    if (onHome) tick();
+  }
+  for (const method of ['pushState', 'replaceState']) {
+    const orig = history[method];
+    if (typeof orig === 'function') {
+      history[method] = function (...args) {
+        const ret = orig.apply(this, args);
+        syncRoute();
+        return ret;
+      };
+    }
+  }
+  window.addEventListener('popstate', syncRoute);
 
   function tick() {
     if (location.pathname !== '/') return;

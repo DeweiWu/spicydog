@@ -172,7 +172,8 @@
 
       range.addEventListener('input', () => {
         mixToken++;
-        setSiteVolume(t.slider, parseFloat(range.value));
+        const r = rows.get(t.key);
+        if (r && r.site) setSiteVolume(r.site, parseFloat(range.value));
         paintRow(t.key);
         paintPresets();
       });
@@ -223,6 +224,7 @@
       }
     }
     let lastPlayIcon = null;
+    let lastMuteIcon = null;
     function paintTransport() {
       const playing = site.isPlaying();
       const muted = site.isMuted();
@@ -234,7 +236,10 @@
       }
       playBtn.setAttribute('aria-label', playing ? '暂停' : '播放');
       playBtn.title = playing ? '暂停' : '播放';
-      muteBtn.replaceChildren(svg(muted ? ICON.muted : ICON.sound));
+      if (lastMuteIcon !== muted) {
+        muteBtn.replaceChildren(svg(muted ? ICON.muted : ICON.sound));
+        lastMuteIcon = muted;
+      }
       muteBtn.setAttribute('aria-label', muted ? '取消静音' : '静音');
       muteBtn.title = muted ? '取消静音' : '静音';
       muteBtn.classList.toggle('is-on', muted);
@@ -248,9 +253,9 @@
       paintTransport();
     }
     let mixToken = 0;
-    function applyMix(mix, done) {
-      const token = ++mixToken;
-      const entries = [...rows.entries()];
+    function applyMix(mix, done, existingToken, skipKey) {
+      const token = existingToken != null ? existingToken : ++mixToken;
+      const entries = [...rows.entries()].filter(([k]) => k !== skipKey);
       let i = 0;
       const step = () => {
         if (token !== mixToken) return;
@@ -262,7 +267,7 @@
         paintRow(k);
         setTimeout(step, 70);
       };
-      step();
+      setTimeout(step, 70);
     }
     function syncSoon() {
       syncAll();
@@ -273,17 +278,33 @@
 
     playBtn.addEventListener('click', () => { site.playButton()?.click(); syncSoon(); });
     muteBtn.addEventListener('click', () => { site.muteButton()?.click(); syncSoon(); });
-    resetBtn.addEventListener('click', () => { site.resetButton()?.click(); syncSoon(); });
+    resetBtn.addEventListener('click', () => { mixToken++; site.resetButton()?.click(); syncSoon(); });
     for (const b of presetBtns) {
       b.addEventListener('click', () => {
         const p = PRESETS.find(x => x.id === b.dataset.preset);
         if (!p) return;
-        // 原站在同一时刻收到多条滑块更新时只会应用其中一部分，因此逐条错开写入
+        const token = ++mixToken;
+        // 在点击事件同步阶段取消静音、写入首条非零音轨并触发播放，保留 WKWebView 用户手势激活
+        if (site.isMuted()) site.muteButton()?.click();
+        let firstKey = null;
+        for (const [k, r] of rows) {
+          const target = p.mix[k] || 0;
+          if (target > 0) {
+            firstKey = k;
+            if (Math.abs((parseFloat(r.site.value) || 0) - target) >= 0.001) {
+              setSiteVolume(r.site, target);
+              paintRow(k);
+            }
+            break;
+          }
+        }
+        if (!site.isPlaying()) site.playButton()?.click();
+        paintPresets();
+        paintTransport();
+        // 原站在同一时刻收到多条滑块更新时只会应用其中一部分，其余音轨错峰写入
         applyMix(p.mix, () => {
-          if (site.isMuted()) site.muteButton()?.click();
-          if (!site.isPlaying()) site.playButton()?.click();
           syncSoon();
-        });
+        }, token, firstKey);
       });
     }
     const setOriginal = open => {
@@ -298,7 +319,13 @@
       setOriginal(!document.body.classList.contains('sd-ambient-original'));
     });
 
-    const observer = new MutationObserver(() => {
+    function isOwnNode(node) {
+      if (!node) return false;
+      const elem = node.nodeType === 1 ? node : node.parentElement;
+      return !!(elem && elem.closest && elem.closest('#' + ROOT_ID));
+    }
+    const observer = new MutationObserver((records) => {
+      if (records.every((m) => isOwnNode(m.target))) return;
       if ([...rows.values()].some(r => !r.site.isConnected)) {
         const fresh = trackList();
         for (const t of fresh) { const r = rows.get(t.key); if (r) r.site = t.slider; }
@@ -428,8 +455,8 @@ body.sd-ambient-original #sd-ambient .sda-icon-btn,body.sd-ambient-original #sd-
   .sda-head{padding:9px 9px 7px;gap:6px}
   .sda-logo{width:28px;height:28px;border-radius:8px}
   .sda-titles strong{font-size:13px}
-  .sda-icon-btn{width:26px;height:26px}
-  .sda-play{width:32px;height:32px}
+  #sd-ambient .sda-icon-btn{width:26px;height:26px}
+  #sd-ambient .sda-play{width:32px;height:32px}
   .sda-presets{gap:4px;padding:2px 9px 7px}
   #sd-ambient .sda-chip{font-size:10.5px;padding:0 2px}
   .sda-list{margin:0 7px}
