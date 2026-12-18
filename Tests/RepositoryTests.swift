@@ -211,6 +211,74 @@ struct RepositoryTests {
         for bad in ["file:///tmp/x", "https://user:pass@example.com/r", "ext::bad"] {
             if (try? Catalog.fetch(bad)) != nil { fatalError() }
         }
+        let storageKey = "webToolConfiguration"
+        let backupKey = "webToolConfigurationBackup"
+        func configurationDefaults() -> (UserDefaults, String) {
+            let name = "SpicyDog.Configuration." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: name)!
+            defaults.removePersistentDomain(forName: name)
+            return (defaults, name)
+        }
+        let (brokenDefaults, brokenSuite) = configurationDefaults()
+        defer { brokenDefaults.removePersistentDomain(forName: brokenSuite) }
+        let corrupt = Data(#"{"tools":"nope"}"#.utf8)
+        brokenDefaults.set(corrupt, forKey: storageKey)
+        let broken = ConfigurationStore(defaults: brokenDefaults)
+        precondition(broken.loadWarning != nil && broken.value == Configuration())
+        precondition(brokenDefaults.data(forKey: storageKey) == corrupt)
+        precondition(brokenDefaults.data(forKey: backupKey) == corrupt)
+        var wiped = Configuration()
+        wiped.repository = repo
+        wiped.tools = [WebTool()]
+        broken.update(wiped)
+        precondition(broken.value == Configuration())
+        precondition(brokenDefaults.data(forKey: storageKey) == corrupt)
+        precondition(brokenDefaults.data(forKey: backupKey) == corrupt)
+        let olderBackup = Data("older-backup".utf8)
+        let different = Data("not-json".utf8)
+        brokenDefaults.set(olderBackup, forKey: backupKey)
+        brokenDefaults.set(different, forKey: storageKey)
+        let again = ConfigurationStore(defaults: brokenDefaults)
+        precondition(again.loadWarning != nil)
+        precondition(brokenDefaults.data(forKey: backupKey) == olderBackup)
+        precondition(brokenDefaults.data(forKey: storageKey) == different)
+        again.update(wiped)
+        precondition(again.value == Configuration())
+        precondition(brokenDefaults.data(forKey: storageKey) == different)
+        precondition(brokenDefaults.data(forKey: backupKey) == olderBackup)
+        let (legacyDefaults, legacySuite) = configurationDefaults()
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
+        let legacyDocument = Data(#"{"repository":"https://example.com/team/demo.git","tools":[{"id":"00000000-0000-0000-0000-000000000001","name":"Tasks","address":"https://example.com/tasks","enabled":true,"javascript":"console.log(1)","scriptsEnabled":true}],"panel":{"hoverEnabled":true,"hoverDelay":0.15,"autoHide":true,"hideDelay":0.5}}"#.utf8)
+        legacyDefaults.set(legacyDocument, forKey: storageKey)
+        let legacyStore = ConfigurationStore(defaults: legacyDefaults)
+        precondition(legacyStore.loadWarning == nil && legacyDefaults.data(forKey: backupKey) == nil)
+        precondition(legacyStore.value.repositories == [repo] && legacyStore.value.panel.hoverDelay == 0.15)
+        precondition(legacyStore.value.tools.count == 1 && legacyStore.value.tools[0].name == "Tasks")
+        precondition(legacyStore.value.tools[0].address == "https://example.com/tasks")
+        precondition(legacyStore.value.tools[0].scripts.count == 1)
+        var revised = legacyStore.value
+        revised.panel.hideDelay = 0.33
+        legacyStore.update(revised)
+        let reloaded = ConfigurationStore(defaults: legacyDefaults)
+        precondition(reloaded.loadWarning == nil && reloaded.value.panel.hideDelay == 0.33)
+        precondition(reloaded.value.tools[0].scripts.count == 1 && legacyDefaults.data(forKey: backupKey) == nil)
+        let (blankDefaults, blankSuite) = configurationDefaults()
+        defer { blankDefaults.removePersistentDomain(forName: blankSuite) }
+        blankDefaults.set(Data("{}".utf8), forKey: storageKey)
+        let blank = ConfigurationStore(defaults: blankDefaults)
+        precondition(blank.loadWarning == nil && blank.value.tools.isEmpty)
+        blank.update(wiped)
+        precondition(blankDefaults.data(forKey: backupKey) == nil)
+        precondition(ConfigurationStore(defaults: blankDefaults).value.repository == repo)
+        let (emptyDefaults, emptySuite) = configurationDefaults()
+        defer { emptyDefaults.removePersistentDomain(forName: emptySuite) }
+        let fresh = ConfigurationStore(defaults: emptyDefaults)
+        precondition(fresh.loadWarning == nil && fresh.value == Configuration())
+        fresh.update(wiped)
+        let stored = ConfigurationStore(defaults: emptyDefaults)
+        precondition(stored.loadWarning == nil && stored.value.repository == repo && stored.value.tools.count == 1)
+        precondition(emptyDefaults.data(forKey: backupKey) == nil)
+        print("Configuration persistence checks passed")
         print("Repository checks passed")
     }
 }

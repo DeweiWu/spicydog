@@ -396,7 +396,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             presentSettings(settingsWindow)
             return
         }
-        let editor = SettingsView(configuration: store.value, shortcutWarning: shortcutWarning, onSave: { [weak self] draft in
+        let editor = SettingsView(configuration: store.value, shortcutWarning: store.loadWarning ?? shortcutWarning, onSave: { [weak self] draft in
             self?.saveSettings(draft)
         })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 890, height: 650),
@@ -432,6 +432,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func saveSettings(_ draft: Configuration) -> String? {
+        if let loadWarning = store.loadWarning { return loadWarning }
         guard draft.panel.shortcut == store.value.panel.shortcut || hotKey.apply(draft.panel.shortcut) else {
             return "快捷键注册失败，可能已被系统或其他应用占用。"
         }
