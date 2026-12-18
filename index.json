@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "SpicyDog",
+  "plugins": [
+    {
+      "script": "plugins/AmbientNoise.user.js"
+    },
+    {
+      "script": "plugins/GmailRadar.user.js"
+    },
+    {
+      "script": "plugins/HN.user.js"
+    },
+    {
+      "script": "plugins/SSPai.user.js"
+    }
+  ]
+}

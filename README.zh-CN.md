@@ -31,6 +31,12 @@
 
 </details>
 
+## 官方插件
+
+在设置中添加以下仓库地址，即可浏览可用插件。安装前请先检查脚本内容。
+
+`https://github.com/nimingzhang/spicydog`
+
 ## 用 AI 定制工具卡
 
 让 AI 写一段 JavaScript 脚本，只保留你关心的信息和操作。比如，让日历卡片只显示今天的会议。
