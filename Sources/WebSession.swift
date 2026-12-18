@@ -310,7 +310,19 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     (() => {
         const elements = [];
         const contexts = [];
-        const track = (list, value) => { if (value) list.push(new WeakRef(value)); };
+        const track = (list, value) => {
+            if (!value) return;
+            let kept = 0;
+            let seen = false;
+            for (let i = 0; i < list.length; i++) {
+                const current = list[i].deref();
+                if (!current || (current === value && seen)) continue;
+                if (current === value) seen = true;
+                list[kept++] = list[i];
+            }
+            list.length = kept;
+            if (!seen) list.push(new WeakRef(value));
+        };
         const nativePlay = globalThis.HTMLMediaElement && HTMLMediaElement.prototype.play;
         if (typeof nativePlay === 'function') {
             HTMLMediaElement.prototype.play = function () {
