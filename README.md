@@ -31,6 +31,12 @@ Open the DMG, drag **辣狗** to Applications, and launch it. Right-click the me
 
 </details>
 
+## Official plugins
+
+In Settings, add the repository below to browse available plugins. Review scripts before installing them.
+
+`https://github.com/nimingzhang/spicydog`
+
 ## Customize a card with AI
 
 Ask AI to write a JavaScript userscript that shows only what you need, such as today’s meetings instead of a full calendar.
