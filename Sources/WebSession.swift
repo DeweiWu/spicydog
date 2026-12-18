@@ -64,6 +64,51 @@ private final class ScrollBoundary: NSObject, WKScriptMessageHandler {
     """
 }
 
+enum MediaPlayback {
+    // WebKit folds every media session into one state and reports paused when any
+    // session is paused. A mixer can therefore be paused and audible at the same time:
+    // asoftmurmur.com plays through several <audio> elements and leaves the rest paused.
+    // A running AudioContext is included in that aggregate only when nothing else is paused.
+    static func isAudible(webKit: WKMediaPlaybackState, page: Bool) -> Bool {
+        webKit == .playing || page
+    }
+}
+
+final class PresentationRefresh {
+    enum Action: Equatable {
+        case loadEntry
+        case reloadFromOrigin
+        case keepLivePage
+    }
+
+    private var epoch = 0
+    private(set) var probing = false
+
+    func invalidate() {
+        epoch += 1
+        probing = false
+    }
+
+    func refresh(canReuseDocument: Bool, preparing: Bool,
+                 probe: (@escaping (Bool) -> Void) -> Void,
+                 perform: @escaping (Action) -> Void) {
+        guard !preparing, !probing else { return }
+        guard canReuseDocument else {
+            perform(.loadEntry)
+            return
+        }
+        probing = true
+        let epoch = self.epoch
+        var delivered = false
+        probe { [weak self] playing in
+            guard let self, epoch == self.epoch, !delivered else { return }
+            delivered = true
+            self.probing = false
+            perform(playing ? .keepLivePage : .reloadFromOrigin)
+        }
+    }
+}
+
 final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     let view: WKWebView
     let homeURL: URL?
@@ -94,8 +139,18 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     var isPreparing: Bool { presentationNavigation != nil }
     private var lastRequest: URLRequest?
-    private var mainFrameMethod = "GET"
+    var mainFrameMethod = "GET"
     private var backObservation: NSKeyValueObservation?
+    private let presentationRefresh = PresentationRefresh()
+    // Tests replace the web view's document, media probe, and navigation.
+    var presentationClient: PresentationClient?
+    struct PresentationClient {
+        var hasDocument: () -> Bool
+        var probe: (@escaping (Bool) -> Void) -> Void
+        var reloadFromOrigin: () -> WKNavigation?
+        var load: (URLRequest) -> WKNavigation?
+        var reload: () -> WKNavigation?
+    }
 
     init(tool: WebTool) {
         homeURL = tool.url
@@ -107,6 +162,9 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addUserScript(
             WKUserScript(source: BrowserLinks.script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.mediaMonitor, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
         configuration.userContentController.addUserScript(
             WKUserScript(source: Self.scrollbarStyle, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
@@ -150,34 +208,155 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func open(_ url: URL) -> WKNavigation? {
         let request = URLRequest(url: url)
         lastRequest = request
+        if let presentationClient { return presentationClient.load(request) }
         return view.load(request)
     }
 
     func goHome() {
         guard let homeURL else { return }
+        presentationRefresh.invalidate()
         presentationNavigation = open(homeURL)
         updateError(nil)
     }
 
     func reload() {
+        presentationRefresh.invalidate()
         if error != nil, let lastRequest {
-            presentationNavigation = view.load(lastRequest)
+            presentationNavigation = presentationClient?.load(lastRequest) ?? view.load(lastRequest)
         } else {
-            presentationNavigation = view.reload()
+            presentationNavigation = presentationClient?.reload() ?? view.reload()
         }
         onStatusChange?()
     }
 
+    func cancelPresentationRefresh() {
+        presentationRefresh.invalidate()
+    }
+
     func refreshForPresentation(entryURL: URL) {
-        guard !isPreparing else { return }
         // Reopening a card must not replay an earlier form submission.
-        if error != nil || mainFrameMethod != "GET" || view.backForwardList.currentItem == nil {
-            presentationNavigation = open(entryURL)
-        } else {
-            presentationNavigation = view.reloadFromOrigin() ?? open(entryURL)
+        let reusable = error == nil && mainFrameMethod == "GET" && hasPresentationDocument
+        let probe = presentationClient?.probe ?? { [weak self] completion in
+            self?.probePlayback(completion)
         }
+        presentationRefresh.refresh(canReuseDocument: reusable, preparing: isPreparing, probe: probe) { [weak self] action in
+            self?.apply(action, entryURL: entryURL)
+        }
+    }
+
+    private var hasPresentationDocument: Bool {
+        presentationClient?.hasDocument() ?? (view.backForwardList.currentItem != nil)
+    }
+
+    private func apply(_ action: PresentationRefresh.Action, entryURL: URL) {
+        guard !isPreparing else { return }
+        let reusable = error == nil && mainFrameMethod == "GET" && hasPresentationDocument
+        switch action {
+        case .keepLivePage where reusable:
+            // Leave the live WKWebView in place. isPreparing stays false, so the card
+            // does not cover it with the cached snapshot.
+            onStatusChange?()
+        case .reloadFromOrigin where reusable:
+            let navigation = presentationClient?.reloadFromOrigin() ?? view.reloadFromOrigin()
+            beginPresentation(navigation ?? open(entryURL))
+        case .loadEntry, .keepLivePage, .reloadFromOrigin:
+            beginPresentation(open(entryURL))
+        }
+    }
+
+    private func beginPresentation(_ navigation: WKNavigation?) {
+        presentationNavigation = navigation
         onStatusChange?()
     }
+
+    private func probePlayback(_ completion: @escaping (Bool) -> Void) {
+        var webKit: WKMediaPlaybackState?
+        var page: Bool?
+        var finished = false
+        func finish(_ playing: Bool) {
+            guard !finished else { return }
+            finished = true
+            completion(playing)
+        }
+        func consider() {
+            guard let webKit, let page else { return }
+            finish(MediaPlayback.isAudible(webKit: webKit, page: page))
+        }
+        view.requestMediaPlaybackState { state in
+            DispatchQueue.main.async {
+                webKit = state
+                if state == .playing { finish(true) } else { consider() }
+            }
+        }
+        view.evaluateJavaScript(Self.mediaPlayingProbe) { result, _ in
+            DispatchQueue.main.async {
+                page = Self.playbackFlag(result)
+                if page == true { finish(true) } else { consider() }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            guard !finished else { return }
+            finish(MediaPlayback.isAudible(webKit: webKit ?? .none, page: page ?? false))
+        }
+    }
+
+    private static func playbackFlag(_ result: Any?) -> Bool {
+        if let value = result as? Bool { return value }
+        if let value = result as? NSNumber { return value.boolValue }
+        return false
+    }
+
+    static let mediaMonitor = """
+    (() => {
+        const elements = [];
+        const contexts = [];
+        const track = (list, value) => { if (value) list.push(new WeakRef(value)); };
+        const nativePlay = globalThis.HTMLMediaElement && HTMLMediaElement.prototype.play;
+        if (typeof nativePlay === 'function') {
+            HTMLMediaElement.prototype.play = function () {
+                track(elements, this);
+                return nativePlay.apply(this, arguments);
+            };
+        }
+        const wrap = (name) => {
+            const Native = globalThis[name];
+            if (typeof Native !== 'function') return;
+            function Wrapped() {
+                const ctx = Reflect.construct(Native, arguments, new.target);
+                track(contexts, ctx);
+                return ctx;
+            }
+            Wrapped.prototype = Native.prototype;
+            Object.setPrototypeOf(Wrapped, Native);
+            try { Object.defineProperty(Wrapped, 'name', { value: name }); } catch (e) {}
+            globalThis[name] = Wrapped;
+        };
+        wrap('AudioContext');
+        wrap('webkitAudioContext');
+        const live = (el) => !!el && !el.paused && !el.ended;
+        globalThis.__spicydogMediaPlaying = () => {
+            const nodes = globalThis.document ? document.querySelectorAll('audio, video') : [];
+            for (const el of nodes) if (live(el)) return true;
+            for (const ref of elements) if (live(ref.deref())) return true;
+            for (const ref of contexts) {
+                const ctx = ref.deref();
+                if (ctx && ctx.state === 'running') return true;
+            }
+            return false;
+        };
+    })();
+    """
+
+    static let mediaPlayingProbe = """
+    (() => {
+        if (typeof globalThis.__spicydogMediaPlaying === 'function') return !!globalThis.__spicydogMediaPlaying();
+        if (!globalThis.document) return false;
+        for (const el of document.querySelectorAll('audio, video')) {
+            if (!el.paused && !el.ended) return true;
+        }
+        return false;
+    })()
+    """
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -188,6 +367,8 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // A navigation that started while the media check is in flight owns the page.
+        if !isPreparing { presentationRefresh.invalidate() }
         if let navigation, isPreparing || hasAdapter {
             presentationNavigation = navigation
         }
