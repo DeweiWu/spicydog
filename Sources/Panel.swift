@@ -90,6 +90,7 @@ final class PanelContent: NSView {
     let addTools = NSButton(title: "打开设置", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let row = DashboardGrid()
+    var setRefreshOnOpen: ((UUID, Bool) -> Void)?
     var requestSession: ((UUID) -> WebSession?)?
     private var prepared = Set<UUID>()
     private var visibleIDs = Set<UUID>()
@@ -145,6 +146,9 @@ final class PanelContent: NSView {
             }
             card.setGlass(transparency)
             card.accent = tool.accent ?? .peach
+            card.configureRefresh(tool.refreshOnOpen) { [weak self, id = tool.id] enabled in
+                self?.setRefreshOnOpen?(id, enabled)
+            }
             card.present(name: tool.displayName, session: sessions[tool.id])
         }
         scroll.isHidden = tools.isEmpty
@@ -298,6 +302,77 @@ final class PanelContent: NSView {
     }
 }
 
+private final class RefreshToggle: NSButton {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        title = ""
+        isBordered = false
+        imagePosition = .imageOnly
+        setButtonType(.toggle)
+        setAccessibilityLabel("展开时自动刷新")
+        setAccessibilityRole(.checkBox)
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static let activeIcon = icon(enabled: true)
+    private static let inactiveIcon = icon(enabled: false)
+
+    private static func icon(enabled: Bool) -> NSImage {
+        let icon = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setStrokeColor(NSColor.black.cgColor)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.setLineWidth(1.15)
+            // Rotate the same arc and arrowhead to keep both halves symmetric.
+            context.saveGState()
+            context.translateBy(x: 8, y: 8)
+            for _ in 0..<2 {
+                context.addArc(center: .zero, radius: 6, startAngle: -.pi * 0.82,
+                               endAngle: 0, clockwise: false)
+                context.move(to: CGPoint(x: 4, y: -2))
+                context.addLine(to: CGPoint(x: 6, y: 0))
+                context.addLine(to: CGPoint(x: 7.5, y: -2))
+                context.strokePath()
+                context.rotate(by: .pi)
+            }
+            context.restoreGState()
+            context.move(to: CGPoint(x: 5.8, y: 10.2))
+            context.addLine(to: CGPoint(x: 8, y: 5.4))
+            context.addLine(to: CGPoint(x: 10.2, y: 10.2))
+            context.move(to: CGPoint(x: 6.5, y: 8.8))
+            context.addLine(to: CGPoint(x: 9.5, y: 8.8))
+            context.strokePath()
+            if !enabled {
+                // Clear a thin gap around the slash, preserving the glass underneath.
+                context.move(to: CGPoint(x: 2, y: 2))
+                context.addLine(to: CGPoint(x: 14, y: 14))
+                guard let slash = context.path else { return false }
+                context.setBlendMode(.clear)
+                context.setLineWidth(3)
+                context.strokePath()
+                context.setBlendMode(.normal)
+                context.setLineWidth(1.25)
+                context.addPath(slash)
+                context.strokePath()
+            }
+            return true
+        }
+        icon.isTemplate = true
+        return icon
+    }
+
+    func updateAppearance() {
+        let enabled = state == .on
+        image = enabled ? Self.activeIcon : Self.inactiveIcon
+        contentTintColor = enabled ? NSColor(srgbRed: 0.02, green: 0.34, blue: 0.43, alpha: 1)
+                                   : NSColor(white: 0.26, alpha: 1)
+        toolTip = enabled ? "展开时自动刷新已开启，点击关闭" : "展开时自动刷新已关闭，点击开启"
+    }
+}
+
 private final class ToolCardView: NSView {
     private let edge = CAShapeLayer()
     var accent: CardAccent = .peach {
@@ -316,6 +391,8 @@ private final class ToolCardView: NSView {
     private let back = NSButton()
     private let home = NSButton()
     private let reload = NSButton()
+    private let autoRefresh = RefreshToggle(frame: .zero)
+    private var refreshChanged: ((Bool) -> Void)?
     private weak var session: WebSession?
     private weak var installedView: NSView?
     private var previewRevision: Int?
@@ -355,6 +432,8 @@ private final class ToolCardView: NSView {
         configure(back, symbol: "chevron.left", label: "返回", action: #selector(goBack))
         configure(home, symbol: "house", label: "首页", action: #selector(goHome))
         configure(reload, symbol: "arrow.clockwise", label: "刷新", action: #selector(reloadPage))
+        autoRefresh.target = self
+        autoRefresh.action = #selector(toggleRefresh)
         errorBar.backgroundColor = .windowBackgroundColor
         errorBar.drawsBackground = true
         errorBar.textColor = .secondaryLabelColor
@@ -366,14 +445,27 @@ private final class ToolCardView: NSView {
         prepareGlass(controls, radius: 13)
         controls.material = .popover
         controls.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.68).cgColor
-        for (index, button) in [back, home, reload].enumerated() {
+        for (index, button) in [back, home, reload, autoRefresh].enumerated() {
             button.frame = NSRect(x: 3 + index * 32, y: 0, width: 32, height: 26)
-            button.image = button.image?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            if button !== autoRefresh {
+                button.image = button.image?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            }
             controls.addSubview(button)
         }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func configureRefresh(_ enabled: Bool, onChange: @escaping (Bool) -> Void) {
+        autoRefresh.state = enabled ? .on : .off
+        autoRefresh.updateAppearance()
+        refreshChanged = onChange
+    }
+
+    @objc private func toggleRefresh() {
+        autoRefresh.updateAppearance()
+        refreshChanged?(autoRefresh.state == .on)
+    }
 
     func present(name: String, session: WebSession?) {
         page.setAccessibilityLabel(name)
@@ -480,7 +572,9 @@ private final class ToolCardView: NSView {
         let inset = ToolCardLayout.contentInset
         page.frame = surface.frame.insetBy(dx: inset, dy: inset)
         let viewportHeight = page.bounds.height
-        controls.frame = NSRect(x: floor((width - 102) / 2), y: (ToolCardLayout.gap - 26) / 2, width: 102, height: 26)
+        let toolbarWidth = autoRefresh.frame.maxX + 3
+        controls.frame = NSRect(x: floor((width - toolbarWidth) / 2), y: (ToolCardLayout.gap - 26) / 2,
+                                width: toolbarWidth, height: 26)
         session?.view.frame = page.bounds
         preview.frame = page.bounds
         spinner.frame = NSRect(x: preview.isHidden ? (page.bounds.width - 16) / 2 : page.bounds.width - 27,

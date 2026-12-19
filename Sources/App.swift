@@ -23,6 +23,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sessions: [UUID: WebSession] = [:]
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
+    private var settingsFocusTask: Task<Void, Never>?
     private var pointerTimer: Timer?
     private var hoverScreenFrame: NSRect?
     private var hoverSince: TimeInterval?
@@ -62,6 +63,15 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shade.collectionBehavior = panel.collectionBehavior
         shade.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
         shade.dismiss = { [weak self] in self?.hidePanel() }
+        content.setRefreshOnOpen = { [weak self] id, enabled in
+            guard let self else { return }
+            var config = store.value
+            guard let index = config.tools.firstIndex(where: { $0.id == id }) else { return }
+            config.tools[index].refreshOnOpen = enabled
+            store.update(config)
+            activeTools[id]?.refreshOnOpen = enabled
+            NotificationCenter.default.post(name: .cardRefreshChanged, object: config.tools[index])
+        }
         content.requestSession = { [weak self] id in self?.prepareSession(id) }
         panel.onEscape = { [weak self] in self?.hidePanel() }
 
@@ -362,7 +372,6 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func hidePanel() {
         guard panel.attachedSheet == nil else { return }
         notchFeedback.cancel()
-        for session in sessions.values { session.cancelPresentationRefresh() }
         shade.orderOut(nil)
         panel.orderOut(nil)
         mascot.restore()
@@ -382,12 +391,13 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func prepareSession(_ id: UUID) -> WebSession? {
         guard let tool = activeTools[id], let url = tool.url else { return nil }
-        let session = sessions[id] ?? WebSession(tool: tool)
+        let existing = sessions[id]
+        let session = existing ?? WebSession(tool: tool)
         sessions[id] = session
         session.onStatusChange = { [weak self] in self?.content.updateStatus(for: id) }
         session.dashboardOverflow = content.canScroll
         session.onScrollBoundary = { [weak self] delta in self?.content.scrollDashboard(by: delta, from: id) }
-        session.refreshForPresentation(entryURL: url)
+        session.refreshForPresentation(entryURL: url, firstOpen: existing == nil, refreshOnOpen: tool.refreshOnOpen)
         return session
     }
 
@@ -419,6 +429,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        finishSettingsFocus()
         settingsWindow = nil
         if deferredInstall && !checkingPlugins {
             deferredInstall = false
@@ -460,29 +471,65 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func presentSettings(_ window: NSWindow) {
-        // Let the status menu finish tracking before requesting keyboard focus.
-        DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, let window, self.settingsWindow === window else { return }
-            if NSApp.activationPolicy() != .regular {
-                NSApp.setActivationPolicy(.regular)
-            }
-            if NSApp.isHidden { NSApp.unhide(nil) }
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
-                window.center()
-            }
-            self.activateForSettings()
-            window.makeKeyAndOrderFront(nil)
-            window.attachedSheet?.makeKey()
+        // Request activation inside the menu action, while it is still a user event.
+        finishSettingsFocus()
+        let previousPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
+            window.center()
         }
+        // Bridge menu dismissal and Dock registration without pinning Settings.
+        window.level = .floating
+        settingsFocusTask = Task { @MainActor [weak self, weak window] in
+            for delay in [50, 120, 250, 400] {
+                do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) }
+                catch { return }
+                guard let self, let window, self.settingsWindow === window else { return }
+                let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if window.isMiniaturized || NSApp.isHidden ||
+                    (frontPID != nil && frontPID != previousPID && frontPID != ProcessInfo.processInfo.processIdentifier) {
+                    break
+                }
+                if NSApp.isActive && (window.attachedSheet ?? window).isKeyWindow { break }
+                self.focusSettings(window, retry: true)
+            }
+            self?.finishSettingsFocus()
+        }
+        focusSettings(window)
     }
 
-    private func activateForSettings() {
-        if #available(macOS 14, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard settingsFocusTask != nil, let window = settingsWindow, !window.isMiniaturized else { return }
+        window.makeKeyAndOrderFront(nil)
+        window.attachedSheet?.makeKey()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        finishSettingsFocus()
+    }
+
+    private func finishSettingsFocus() {
+        guard let task = settingsFocusTask else { return }
+        task.cancel()
+        settingsFocusTask = nil
+        settingsWindow?.level = .normal
+    }
+
+    private func focusSettings(_ window: NSWindow, retry: Bool = false) {
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        if !NSApp.isActive {
+            if retry {
+                NSRunningApplication.current.activate(options: [.activateAllWindows])
+            } else if #available(macOS 14, *) {
+                NSApp.activate()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
+        window.attachedSheet?.makeKey()
     }
 
     private func connect(_ button: NSButton, to action: Selector) {

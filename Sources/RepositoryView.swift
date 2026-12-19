@@ -355,7 +355,7 @@ struct RepositoryView: View {
             if !connectionError.isEmpty {
                 Label(connectionError, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } else {
-                Text("支持仓库首页、GitHub、index.json 和 .user.js 直链").font(.callout).foregroundStyle(.secondary)
+                Text("支持仓库首页、index.json、脚本直链及 GitHub、GitLab 文件页").font(.callout).foregroundStyle(.secondary)
             }
             if managing && input == draft.repository { Text("这就是当前仓库。").foregroundStyle(.secondary) }
             if loading { ProgressView().progressViewStyle(.linear) }
@@ -400,7 +400,7 @@ struct RepositoryView: View {
                     }.padding(14).background(plate)
                 }
                 DisclosureGroup("如何获取地址？") {
-                    Text("输入静态仓库目录或 GitHub 仓库首页，会自动查找 index.json。单个脚本请用 HTTPS 直链。Git 克隆请用 .git 或 SSH 地址。")
+                    Text("输入静态仓库目录或 GitHub 仓库首页，会自动查找 index.json。单个脚本可粘贴 GitHub 或 GitLab.com 文件页、Raw 地址或 HTTPS 直链。Git 克隆请用 .git 或 SSH 地址。")
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                 }
             }.padding(.top, 12)
@@ -577,7 +577,7 @@ struct RepositoryView: View {
         request = Task { @MainActor in
             defer { if generation == token { loading = false } }
             do {
-                let full = try await current.materialize(plugin)
+                let full = try await current.materialize(plugin, approve: { Self.confirmRedirect($0, $1) })
                 guard generation == token else { return }
                 selection = full
             } catch let trust as RepositoryTrust {
@@ -586,7 +586,18 @@ struct RepositoryView: View {
         }
     }
 
-    private func load(_ inputAddress: String) {
+    @MainActor private static func confirmRedirect(_ from: URL, _ to: URL) -> Bool {
+        guard !Task.isCancelled else { return false }
+        let alert = NSAlert()
+        alert.messageText = "允许本次跨站下载？"
+        alert.informativeText = "来源：\(from.absoluteString)\n目标：\(to.absoluteString)\n请确认你信任目标站点。后台更新不会自动授权。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "允许一次")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private func load(_ entered: String) {
+        let inputAddress = RepositoryURL.normalized(entered)
         // Retain the original subscription identity for equivalent directory/index URLs.
         let repo = draft.tools.compactMap(\.origin).first {
             Catalog.sourceKey($0.repository) == Catalog.sourceKey(inputAddress)
@@ -611,7 +622,7 @@ struct RepositoryView: View {
                 catalog = saved
             }
             let result: Result<Catalog, Error>
-            do { result = .success(try await Catalog.resolve(repo)) }
+            do { result = .success(try await Catalog.resolve(repo, approve: { Self.confirmRedirect($0, $1) })) }
             catch { result = .failure(error) }
             guard !Task.isCancelled, token == generation else { return }
             switch result {

@@ -5,6 +5,17 @@ import CryptoKit
 @main
 struct RepositoryTests {
     static func main() async throws {
+        var player = WebTool()
+        precondition(player.refreshOnOpen)
+        player.refreshOnOpen = false
+        let savedPlayer = try JSONEncoder().encode(player)
+        let restoredPlayer = try JSONDecoder().decode(WebTool.self, from: savedPlayer)
+        precondition(!restoredPlayer.refreshOnOpen)
+        var legacyPlayer = try JSONSerialization.jsonObject(with: savedPlayer) as! [String: Any]
+        legacyPlayer.removeValue(forKey: "refreshOnOpen")
+        let migratedPlayer = try JSONDecoder().decode(WebTool.self, from: JSONSerialization.data(withJSONObject: legacyPlayer))
+        precondition(migratedPlayer.refreshOnOpen)
+
         func response(_ fields: String, status: Int = 200) -> Data {
             Data("HTTP/1.0 \(status) Test\r\n\(fields)\r\n\r\nabc".utf8)
         }
@@ -99,6 +110,33 @@ struct RepositoryTests {
         let session = URLSessionConfiguration.ephemeral
         session.protocolClasses = [Fixture.self]
         let base = "https://raw.githubusercontent.com/owner/repo/main/"
+        let github = "https://github.com/owner/repo/"
+        for path in ["blob/main", "raw/refs/heads/main", "raw/main"] {
+            let script = try await Catalog.resolve(github + path + "/plugins/Demo.user.js", configuration: session)
+            precondition(script.plugins.first?.name == "Example")
+        }
+        let lab = "https://gitlab.com/group/team/project/-/"
+        precondition(RepositoryURL.normalized(lab + "blob/main/index.json") == lab + "raw/main/index.json")
+        let redirected = try await Catalog.resolve(base + "start.user.js", configuration: session)
+        precondition(redirected.plugins.first?.name == "Example")
+        for path in ["loop.user.js", "html.user.js", "missing.user.js"] {
+            let blocked = try? await Catalog.resolve(base + path, configuration: session)
+            precondition(blocked == nil)
+        }
+        let origin = URL(string: base)!
+        for address in ["http://example.org", "https://127.0.0.1", "https://[::1]", "https://10.1.1.1", "https://[::ffff:192.168.0.2]", "https://user@example.org"] {
+            do {
+                try await RepositoryURL.check(from: origin, to: URL(string: address)!, hops: 0, approve: { _,_ in true })
+                fatalError(address)
+            } catch is Catalog.Failure {}
+        }
+        let otherPort = URL(string: "https://raw.githubusercontent.com:444/")!
+        do {
+            try await RepositoryURL.check(from: origin, to: otherPort, hops: 0, approve: nil)
+            fatalError("background redirect")
+        } catch is Catalog.Failure {}
+        try await RepositoryURL.check(from: origin, to: otherPort, hops: 0, approve: { _,_ in true })
+        print("URL and redirect checks passed")
         if let dir = ProcessInfo.processInfo.environment["SPICYDOG_TEST_CERTS"] {
             let endpoint = UUID().uuidString + ".invalid:8082"
             func check(_ file: String, _ expected: URLSession.AuthChallengeDisposition) throws -> RepositoryTrust? {
@@ -291,13 +329,20 @@ final class Fixture: URLProtocol {
         let url = request.url!
         let value: String
         switch url.path {
+        case "/owner/repo/main/start.user.js", "/owner/repo/main/loop.user.js", "/owner/repo/main/missing.user.js":
+            let location = url.lastPathComponent == "loop.user.js" ? "loop.user.js" : "plugins/Demo.user.js"
+            let status = url.lastPathComponent == "missing.user.js" ? 404 : 302
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Location":location])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        case "/owner/repo/main/html.user.js": value = "<!DOCTYPE html><title>Login</title>"
         case "/repos/owner/repo":
             value = #"{"default_branch":"stable"}"#
         case "/owner/repo/stable/index.json", "/store/index.json":
             value = #"{"version":1,"name":"Demo","plugins":[{"script":"plugins/Demo.user.js","name":"Example","version":"1.0.0","url":"https://example.org/"}]}"#
         case "/owner/repo/main/index.json":
             value = #"{"version":1,"name":"Demo","plugins":[{"script":"plugins/Demo.user.js"}]}"#
-        case "/owner/repo/main/plugins/Demo.user.js", "/owner/repo/stable/plugins/Demo.user.js", "/store/plugins/Demo.user.js":
+        case "/owner/repo/refs/heads/main/plugins/Demo.user.js", "/owner/repo/main/plugins/Demo.user.js", "/owner/repo/stable/plugins/Demo.user.js", "/store/plugins/Demo.user.js":
             value = """
             // ==UserScript==
             // @name Example

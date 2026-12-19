@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.5
+
+### What's New
+
+- Choose whether each card refreshes when opened. Use the toolbar or card settings to turn it off for music players. Refresh is on by default.
+- Install scripts from GitHub and GitLab file links and handle redirects more reliably.
+- Bring Settings to the front from the menu bar, including when minimized.
+- Preserve saved settings if the configuration cannot be read.
+
+### 更新内容
+
+- 每张工具卡都可以单独设置「展开时自动刷新」，默认开启。音乐播放器等需要保留页面的卡片，可在悬停工具栏或编辑页关闭刷新。
+- 支持直接粘贴 GitHub、GitLab 文件页面链接安装脚本，优化跳转处理。
+- 从菜单栏打开设置时，窗口会移到前台，最小化的窗口也会恢复。
+- 配置读取失败时保留原始数据，避免意外覆盖。
+
 ## 0.2.4
 
 ### What's New

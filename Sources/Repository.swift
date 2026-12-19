@@ -76,11 +76,11 @@ struct Catalog {
     var indexData: Data?
     var indexURL: URL?
 
-    func materialize(_ plugin: Plugin, configuration: URLSessionConfiguration = .ephemeral) async throws -> Plugin {
+    func materialize(_ plugin: Plugin, configuration: URLSessionConfiguration = .ephemeral, approve: RepositoryURL.Approval? = nil) async throws -> Plugin {
         guard plugin.deferred else { return plugin }
         guard let base = indexURL else { throw Failure(message: "请刷新仓库。") }
         let target = base.deletingLastPathComponent().appendingPathComponent(plugin.id)
-        let data = try await Self.resolve(target.absoluteString, configuration: configuration)
+        let data = try await Self.resolve(target.absoluteString, configuration: configuration, approve: approve)
         guard let fetched = data.plugins.first, fetched.version == plugin.version,
               fetched.name == plugin.name, fetched.address == plugin.address,
               let full = Plugin(plugin.id, fetched.source) else {
@@ -304,7 +304,8 @@ extension Catalog {
         }
     }
 
-    static func sourceKey(_ address: String) -> String {
+    static func sourceKey(_ input: String) -> String {
+        let address = RepositoryURL.normalized(input)
         guard let url = URL(string: address), url.scheme == "https",
               !address.hasSuffix(".git"), !direct(address) else { return address }
         if address.hasSuffix(".json") { return address }
@@ -313,16 +314,18 @@ extension Catalog {
 
     static func direct(_ repo: String) -> Bool { repo.hasPrefix("https://") && repo.hasSuffix(".user.js") }
 
-    static func resolve(_ repo: String, configuration config: URLSessionConfiguration = .ephemeral) async throws -> Catalog {
+    static func resolve(_ repo: String, configuration config: URLSessionConfiguration = .ephemeral, approve: RepositoryURL.Approval? = nil) async throws -> Catalog {
         let single = direct(repo)
         if repo.hasSuffix(".git") || repo.hasPrefix("ssh://") || repo.hasPrefix("git@") {
             return try fetch(repo)
         }
-        guard let url = URL(string: repo), url.scheme == "https", url.host != nil,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              !repo.contains("/blob/") else {
-            throw Failure(message: "请使用不含凭据和参数的 HTTPS 直链。GitHub 请复制 Raw 地址。")
+        guard let url = URL(string: RepositoryURL.normalized(repo)) else {
+            throw Failure(message: "无效的仓库或脚本地址。")
         }
+        try RepositoryURL.validate(url)
+        config.httpAdditionalHeaders = nil
+        config.httpCookieStorage = nil
+        config.urlCache = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 20
@@ -330,7 +333,7 @@ extension Catalog {
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var remaining = 8388608
-        func download(_ target: URL, limit: Int) async throws -> Data {
+        func download(_ target: URL, limit: Int, hops: Int = 0) async throws -> (Data, URL) {
             try Task.checkCancellation()
             let stream: URLSession.AsyncBytes
             let response: URLResponse
@@ -341,7 +344,7 @@ extension Catalog {
                 if failure.domain == NSURLErrorDomain && ((-1206 ... -1200).contains(failure.code) || failure.code == -1022) {
                     if let host = target.host?.lowercased(),
                        UserDefaults.standard.string(forKey: "RepoPin." + host + ":" + String(target.port ?? 443)) != nil {
-                        return try await PinnedRepository.fetch(target, limit: limit)
+                        return (try await PinnedRepository.fetch(target, limit: limit), target)
                     }
                     let phase = delegate.didReceiveCertificate ? "已收到服务器证书，TLS 验证未完成" : "尚未收到证书，TLS 握手失败，请检查端口是否启用 HTTPS 及代理设置"
                     let detail = failure.userInfo["_kCFStreamErrorCodeKey"].map { " / " + String(describing: $0) } ?? ""
@@ -349,15 +352,34 @@ extension Catalog {
                 }
                 throw error
             }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType != "text/html" else {
-                throw Failure(message: "无法读取 \(target.lastPathComponent)，请检查访问权限，避免登录页或跳转链接。")
+            guard let http = response as? HTTPURLResponse else { throw Failure(message: "无效的 HTTP 响应。") }
+            if [301,302,303,307,308].contains(http.statusCode) {
+                stream.task.cancel()
+                guard let location = http.value(forHTTPHeaderField: "Location"),
+                      let next = URL(string: location, relativeTo: target)?.absoluteURL else {
+                    throw Failure(message: "服务器未提供有效的跳转地址。")
+                }
+                try await RepositoryURL.check(from: target, to: next, hops: hops, approve: approve)
+                // Start a fresh GET without copying headers from the previous request.
+                return try await download(next, limit: limit, hops: hops + 1)
+            }
+            guard http.statusCode == 200 else {
+                throw Failure(message: "无法读取 \(target.lastPathComponent)（HTTP \(http.statusCode)），请检查文件路径和访问权限。")
+            }
+            guard !["text/html","application/xhtml+xml"].contains(http.mimeType ?? "") else {
+                throw Failure(message: "返回了网页，请检查是否需要登录或改用文件直链。")
             }
             var data = Data()
             for try await byte in stream {
                 guard data.count < limit else { throw Failure(message: "文件或仓库超过大小限制。") }
                 data.append(byte)
             }
-            return data
+            let prefix = String(decoding: data.prefix(512), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}"))).lowercased()
+            guard !prefix.hasPrefix("<html"), !prefix.hasPrefix("<!doctype html") else {
+                throw Failure(message: "返回了网页，请检查登录状态或文件地址。")
+            }
+            return (data, target)
         }
         var result = Catalog(repository: repo)
         var paths = [String]()
@@ -371,14 +393,14 @@ extension Catalog {
                 }
                 let path = parts.joined(separator: "/")
                 struct GitHub: Decodable { let default_branch: String }
-                let info = try await download(URL(string: "https://api.github.com/repos/" + path)!, limit: 524288)
+                let (info, _) = try await download(URL(string: "https://api.github.com/repos/" + path)!, limit: 524288)
                 let branch = try JSONDecoder().decode(GitHub.self, from: info).default_branch
                 endpoint = URL(string: "https://raw.githubusercontent.com/" + path)! .appendingPathComponent(branch).appendingPathComponent("index.json")
             }
-            let raw = try await download(endpoint, limit: 524288)
+            let (raw, finalURL) = try await download(endpoint, limit: 524288)
             let index = try Index.parse(raw)
             result.indexData = raw
-            result.indexURL = endpoint
+            result.indexURL = finalURL
             result.title = index.name
             for item in index.plugins {
                 if let plugin = Plugin(item: item) { result.plugins.append(plugin) }
@@ -388,7 +410,7 @@ extension Catalog {
         }
         for path in paths {
             let target = single ? url : (result.indexURL ?? url).deletingLastPathComponent().appendingPathComponent(path)
-            let data = try await download(target, limit: min(524288, remaining))
+            let (data, _) = try await download(target, limit: min(524288, remaining))
             remaining -= data.count
             guard let source = String(data: data, encoding: .utf8), let plugin = Plugin(path, source),
                   !plugin.metadata.matches.isEmpty else {

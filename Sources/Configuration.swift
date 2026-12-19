@@ -11,11 +11,16 @@ enum CardAccent: String, Codable, CaseIterable {
     }
 }
 
+extension Notification.Name {
+    static let cardRefreshChanged = Notification.Name("cardRefreshChanged")
+}
+
 struct WebTool: Codable, Identifiable, Equatable {
     var id = UUID()
     var name = ""
     var address = ""
     var enabled = true
+    var refreshOnOpen = true
     var accent: CardAccent?
     var origin: PluginOrigin?
     var scripts: [UserScript] = []
@@ -36,7 +41,7 @@ struct WebTool: Codable, Identifiable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, address, enabled, scripts, origin, accent
+        case id, name, address, enabled, scripts, origin, accent, refreshOnOpen
     }
 
     private enum LegacyKeys: String, CodingKey {
@@ -51,6 +56,7 @@ struct WebTool: Codable, Identifiable, Equatable {
         name = try fields.decode(String.self, forKey: .name)
         address = try fields.decode(String.self, forKey: .address)
         enabled = try fields.decode(Bool.self, forKey: .enabled)
+        refreshOnOpen = try fields.decodeIfPresent(Bool.self, forKey: .refreshOnOpen) ?? true
         if let existing = try fields.decodeIfPresent([UserScript].self, forKey: .scripts) {
             scripts = existing
             return

@@ -116,6 +116,11 @@ struct SettingsView: View {
             draft.record(listing)
             if draft.repository == listing.repository { cache = listing }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .cardRefreshChanged)) { event in
+            guard let item = event.object as? WebTool,
+                  let index = draft.tools.firstIndex(where: { $0.id == item.id }) else { return }
+            draft.tools[index].refreshOnOpen = item.refreshOnOpen
+        }
         .onDisappear(perform: stopRecording)
         .sheet(item: $editing) { original in
             ToolEditor(original: original, repository: original.origin.flatMap { draft.trackedSources.contains($0.repository) ? $0.repository : nil }, isNew: !draft.tools.contains { $0.id == original.id }) { item in
@@ -380,6 +385,13 @@ private struct ToolEditor: View {
                     field("打开网址", value: $tool.address, placeholder: "https://example.com")
                     field("名称（选填）", value: $tool.name, placeholder: tool.url?.host ?? "默认使用网站域名")
                     accentPicker
+                    Toggle(isOn: $tool.refreshOnOpen) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("展开时自动刷新").fontWeight(.medium)
+                            Text("关闭后，再次展开会保留当前页面，适合音乐播放等场景。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }.toggleStyle(.switch)
                     if let link = tool.origin {
                         Text("v" + link.version + " · " + link.repository).lineLimit(2).truncationMode(.middle).textSelection(.enabled).foregroundStyle(.secondary)
                         Toggle("自动安装新版", isOn: Binding(get: { tool.origin?.subscribed == true }, set: { tool.origin?.subscribed = $0 }))
@@ -411,7 +423,11 @@ private struct ToolEditor: View {
                 Button(isNew ? "添加" : "保存", action: save).keyboardShortcut(.defaultAction)
             }.padding(16)
         }
-        .frame(width: 570, height: advanced ? 510 : 440)
+        .frame(width: 570, height: advanced ? 540 : 500)
+        .onReceive(NotificationCenter.default.publisher(for: .cardRefreshChanged)) { event in
+            guard let item = event.object as? WebTool, item.id == tool.id else { return }
+            tool.refreshOnOpen = item.refreshOnOpen
+        }
         .interactiveDismissDisabled(tool != original)
         .alert("放弃本次修改？", isPresented: $discard) {
             Button("继续编辑", role: .cancel) {}
