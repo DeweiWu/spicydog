@@ -127,15 +127,29 @@ struct Configuration: Codable, Equatable {
 final class ConfigurationStore {
     private let defaults: UserDefaults
     private let key = "webToolConfiguration"
+    private let backupKey = "webToolConfigurationBackup"
     private(set) var value: Configuration
+    private(set) var loadWarning: String?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        value = defaults.data(forKey: key)
-            .flatMap { try? JSONDecoder().decode(Configuration.self, from: $0) } ?? Configuration()
+        guard let data = defaults.data(forKey: key) else {
+            value = Configuration()
+            return
+        }
+        do {
+            value = try JSONDecoder().decode(Configuration.self, from: data)
+        } catch {
+            value = Configuration()
+            if defaults.object(forKey: backupKey) == nil { defaults.set(data, forKey: backupKey) }
+            loadWarning = "配置无法读取，原始数据已保留，暂不写入以免覆盖工具、脚本和订阅。"
+            try? FileHandle.standardError.write(contentsOf: Data("SpicyDog: configuration decode failed: \(error)\n".utf8))
+        }
     }
 
     func update(_ value: Configuration) {
+        // Leave the stored bytes in place until a version that can decode them is running.
+        guard loadWarning == nil else { return }
         self.value = value
         if let data = try? JSONEncoder().encode(value) {
             defaults.set(data, forKey: key)
