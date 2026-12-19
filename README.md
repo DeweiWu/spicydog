@@ -36,7 +36,7 @@ SpicyDog follows your Mac’s language. To switch between English and Simplified
 Copy this address to subscribe to the official plugin repository.
 
 ```text
-https://github.com/nimingzhang/spicydog
+https://raw.githubusercontent.com/nimingzhang/spicydog/main/index.json
 ```
 
 1. Right-click the menu bar icon and open **Settings… → Plugins**. If you already have a subscription, click **Add Repository**.

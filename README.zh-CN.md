@@ -44,7 +44,7 @@
 复制下方地址即可订阅辣狗官方插件仓库。
 
 ```text
-https://github.com/nimingzhang/spicydog
+https://raw.githubusercontent.com/nimingzhang/spicydog/main/index.json
 ```
 
 1. 右键点击菜单栏的辣狗图标，进入「工具设置…」→「插件仓库」。如果已订阅其他仓库，先点「添加仓库」。
