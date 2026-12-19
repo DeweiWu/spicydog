@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.6
+
+### What's New
+
+- SpicyDog now follows your macOS language preference for English and Simplified Chinese.
+- Cached cards blur slightly while refreshing and fade into focus when ready. The spinner stays centered on first load and no longer covers the top corner of a cached card.
+
+### 更新内容
+
+- 辣狗界面支持简体中文和英文，跟随 macOS 语言偏好。
+- 刷新时轻微模糊上次的画面，新内容就绪后平滑恢复清晰。首次加载仍显示居中提示，刷新时不再遮挡卡片右上角。
+
 ## 0.2.5
 
 ### What's New
