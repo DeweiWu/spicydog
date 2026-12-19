@@ -362,6 +362,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func hidePanel() {
         guard panel.attachedSheet == nil else { return }
         notchFeedback.cancel()
+        for session in sessions.values { session.cancelPresentationRefresh() }
         shade.orderOut(nil)
         panel.orderOut(nil)
         mascot.restore()
