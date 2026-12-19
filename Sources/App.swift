@@ -89,7 +89,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         hotKey.onPress = { [weak self] in self?.togglePanel() }
         if !hotKey.apply(store.value.panel.shortcut) {
-            shortcutWarning = "快捷键注册失败，可能已被系统或其他应用占用。"
+            shortcutWarning = L("快捷键注册失败，可能已被系统或其他应用占用。")
         }
         updatePolling()
         configureMascot()
@@ -293,30 +293,30 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let copied = ScriptGenerationGuide.shared.copy()
         guard let button = statusItem?.button else { return }
         copyFeedback?.cancel()
-        let label = copied ? "提示词已复制，可粘贴给 AI" : "复制失败，请重试"
+        let label = copied ? L("提示词已复制，可粘贴给 AI") : L("复制失败，请重试")
         button.image = NSImage(systemSymbolName: copied ? "checkmark.circle.fill" : "exclamationmark.triangle", accessibilityDescription: label)
         button.toolTip = label
         copyFeedback = Task { @MainActor [weak button] in
             do { try await Task.sleep(nanoseconds: 1_600_000_000) } catch { return }
             button?.image = AppBrand.menuBarIcon()
-            button?.toolTip = "右键打开设置或复制 AI 脚本生成提示词"
+            button?.toolTip = L("右键打开设置或复制 AI 脚本生成提示词")
         }
     }
 
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem?.button {
             let menu = NSMenu()
-            menu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: "").target = self
-            menu.addItem(withTitle: panel.isVisible ? "收起面板" : "展开面板",
+            menu.addItem(withTitle: L("工具设置…"), action: #selector(openSettings), keyEquivalent: "").target = self
+            menu.addItem(withTitle: panel.isVisible ? L("收起面板") : L("展开面板"),
                          action: #selector(togglePanel), keyEquivalent: "").target = self
-            let copy = menu.addItem(withTitle: "复制 AI 脚本生成提示词", action: #selector(copyScriptPrompt), keyEquivalent: "")
+            let copy = menu.addItem(withTitle: L("复制 AI 脚本生成提示词"), action: #selector(copyScriptPrompt), keyEquivalent: "")
             copy.target = self
             copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
-            copy.toolTip = "粘贴给 AI，补充目标网址和常用操作，即可生成工具卡脚本"
-            menu.addItem(withTitle: "检查更新…", action: #selector(checkAppUpdate), keyEquivalent: "").target = self
+            copy.toolTip = L("粘贴给 AI，补充目标网址和常用操作，即可生成工具卡脚本")
+            menu.addItem(withTitle: L("检查更新…"), action: #selector(checkAppUpdate), keyEquivalent: "").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: AppBrand.name + " " + AppBrand.version, action: nil, keyEquivalent: "").isEnabled = false
-            menu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)),
+            menu.addItem(withTitle: L("退出%1$@", AppBrand.name), action: #selector(NSApplication.terminate(_:)),
                          keyEquivalent: "").target = NSApp
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
             return
@@ -414,7 +414,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.title = "\(AppBrand.name)设置"
+        window.title = L("%1$@设置", AppBrand.name)
         window.contentView = NSHostingView(rootView: editor)
         window.contentMinSize = NSSize(width: 760, height: 560)
         window.center()
@@ -446,7 +446,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func saveSettings(_ draft: Configuration) -> String? {
         if let loadWarning = store.loadWarning { return loadWarning }
         guard draft.panel.shortcut == store.value.panel.shortcut || hotKey.apply(draft.panel.shortcut) else {
-            return "快捷键注册失败，可能已被系统或其他应用占用。"
+            return L("快捷键注册失败，可能已被系统或其他应用占用。")
         }
         shortcutWarning = nil
         applyConfiguration(draft)
@@ -552,7 +552,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.isVisible = true
         if let button = item.button {
             button.image = AppBrand.menuBarIcon()
-            button.toolTip = "右键打开设置或复制 AI 脚本生成提示词"
+            button.toolTip = L("右键打开设置或复制 AI 脚本生成提示词")
             connect(button, to: #selector(statusClicked))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
@@ -564,16 +564,16 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "工具设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        appMenu.addItem(withTitle: "退出\(AppBrand.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L("工具设置…"), action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: L("退出%1$@", AppBrand.name), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "编辑")
+        let editMenu = NSMenu(title: L("编辑"))
         for (title, action, key) in [
-            ("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
-            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")
+            (L("撤销"), "undo:", "z"), (L("剪切"), "cut:", "x"), (L("复制"), "copy:", "c"),
+            (L("粘贴"), "paste:", "v"), (L("全选"), "selectAll:", "a")
         ] {
             editMenu.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
         }

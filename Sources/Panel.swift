@@ -6,14 +6,14 @@ extension CardAccent {
         let name: String
         let rgb: Int
         switch self {
-        case .peach: (name, rgb) = ("蜜桃橙", 0xFFAB87)
-        case .mint: (name, rgb) = ("薄荷绿", 0x72DAB3)
-        case .sky: (name, rgb) = ("晴空蓝", 0x89B8FF)
-        case .lavender: (name, rgb) = ("香芋紫", 0xC2A1F7)
-        case .honey: (name, rgb) = ("奶油黄", 0xFFD371)
-        case .rose: (name, rgb) = ("莓果粉", 0xFF98B6)
-        case .aqua: (name, rgb) = ("冰川青", 0x74D7E8)
-        case .lime: (name, rgb) = ("青柠绿", 0xB9DE7B)
+        case .peach: (name, rgb) = (L("蜜桃橙"), 0xFFAB87)
+        case .mint: (name, rgb) = (L("薄荷绿"), 0x72DAB3)
+        case .sky: (name, rgb) = (L("晴空蓝"), 0x89B8FF)
+        case .lavender: (name, rgb) = (L("香芋紫"), 0xC2A1F7)
+        case .honey: (name, rgb) = (L("奶油黄"), 0xFFD371)
+        case .rose: (name, rgb) = (L("莓果粉"), 0xFF98B6)
+        case .aqua: (name, rgb) = (L("冰川青"), 0x74D7E8)
+        case .lime: (name, rgb) = (L("青柠绿"), 0xB9DE7B)
         }
         return (name, NSColor(srgbRed: CGFloat(rgb >> 16) / 255,
                               green: CGFloat((rgb >> 8) & 255) / 255,
@@ -87,7 +87,7 @@ final class ToolPanel: NSPanel {
 }
 
 final class PanelContent: NSView {
-    let addTools = NSButton(title: "打开设置", target: nil, action: nil)
+    let addTools = NSButton(title: L("打开设置"), target: nil, action: nil)
     private let scroll = NSScrollView()
     private let row = DashboardGrid()
     var setRefreshOnOpen: ((UUID, Bool) -> Void)?
@@ -97,7 +97,7 @@ final class PanelContent: NSView {
     private var updating = false
     private var scrollingUntil: TimeInterval = 0
     private let emptyCard = CardSurface()
-    private let emptyHint = NSTextField(labelWithString: "添加网站后，可从刘海快速打开。")
+    private let emptyHint = NSTextField(labelWithString: L("添加网站后，可从刘海快速打开。"))
     private var cards: [UUID: ToolCardView] = [:]
     private var order: [UUID] = []
 
@@ -309,7 +309,7 @@ private final class RefreshToggle: NSButton {
         isBordered = false
         imagePosition = .imageOnly
         setButtonType(.toggle)
-        setAccessibilityLabel("展开时自动刷新")
+        setAccessibilityLabel(L("展开时自动刷新"))
         setAccessibilityRole(.checkBox)
         updateAppearance()
     }
@@ -369,7 +369,7 @@ private final class RefreshToggle: NSButton {
         image = enabled ? Self.activeIcon : Self.inactiveIcon
         contentTintColor = enabled ? NSColor(srgbRed: 0.02, green: 0.34, blue: 0.43, alpha: 1)
                                    : NSColor(white: 0.26, alpha: 1)
-        toolTip = enabled ? "展开时自动刷新已开启，点击关闭" : "展开时自动刷新已关闭，点击开启"
+        toolTip = enabled ? L("展开时自动刷新已开启，点击关闭") : L("展开时自动刷新已关闭，点击开启")
     }
 }
 
@@ -386,7 +386,7 @@ private final class ToolCardView: NSView {
     private let page = NSView()
     private let preview = NSImageView()
     private let spinner = NSProgressIndicator()
-    private let loading = NSTextField(labelWithString: "正在加载…")
+    private let loading = NSTextField(labelWithString: L("正在加载…"))
     private let errorBar = NSTextField(wrappingLabelWithString: "")
     private let back = NSButton()
     private let home = NSButton()
@@ -429,9 +429,9 @@ private final class ToolCardView: NSView {
         spinner.isDisplayedWhenStopped = false
         spinner.appearance = NSAppearance(named: .aqua)
         loading.appearance = spinner.appearance
-        configure(back, symbol: "chevron.left", label: "返回", action: #selector(goBack))
-        configure(home, symbol: "house", label: "首页", action: #selector(goHome))
-        configure(reload, symbol: "arrow.clockwise", label: "刷新", action: #selector(reloadPage))
+        configure(back, symbol: "chevron.left", label: L("返回"), action: #selector(goBack))
+        configure(home, symbol: "house", label: L("首页"), action: #selector(goHome))
+        configure(reload, symbol: "arrow.clockwise", label: L("刷新"), action: #selector(reloadPage))
         autoRefresh.target = self
         autoRefresh.action = #selector(toggleRefresh)
         errorBar.backgroundColor = .windowBackgroundColor
@@ -517,7 +517,7 @@ private final class ToolCardView: NSView {
         if preview.isHidden == showCachedPage { needsLayout = true }
         preview.isHidden = !showCachedPage
         loading.isHidden = !preparing || showCachedPage
-        errorBar.stringValue = error.map { "加载失败 · \($0)" } ?? ""
+        errorBar.stringValue = error.map { L("加载失败 · %1$@", $0) } ?? ""
         errorBar.isHidden = preparing || error == nil
         back.isEnabled = !preparing && (session?.view.canGoBack ?? false)
         home.isEnabled = session?.homeURL != nil

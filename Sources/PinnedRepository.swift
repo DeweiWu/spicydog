@@ -97,7 +97,7 @@ final class PinnedRepository: @unchecked Sendable {
             if let error { self.finish(.failure(error)); return }
             if let data { self.buffer.append(data) }
             if self.buffer.count > self.limit + 32768 {
-                self.finish(.failure(Failure(message: "仓库响应超过大小限制。")))
+                self.finish(.failure(Failure(message: L("仓库响应超过大小限制。"))))
             } else if done {
                 self.finish(Result { try Self.body(self.buffer, limit: self.limit) })
             } else { self.receive() }
@@ -112,7 +112,7 @@ final class PinnedRepository: @unchecked Sendable {
         let lines = header.components(separatedBy: "\r\n")
         let status = lines[0].split(separator: " ")
         guard status.count >= 2, ["HTTP/1.0","HTTP/1.1"].contains(status[0]), status[1] == "200" else {
-            throw Failure(message: "仓库未返回文件，请检查路径和访问权限。")
+            throw Failure(message: L("仓库未返回文件，请检查路径和访问权限。"))
         }
         let payload = data[split.upperBound...]
         var length: Int?
@@ -130,7 +130,7 @@ final class PinnedRepository: @unchecked Sendable {
             }
         }
         guard payload.count <= limit, length == payload.count else {
-            throw Failure(message: "请确认静态文件大小未超限，并由服务器返回正确的 Content-Length。")
+            throw Failure(message: L("请确认静态文件大小未超限，并由服务器返回正确的 Content-Length。"))
         }
         return Data(payload)
     }

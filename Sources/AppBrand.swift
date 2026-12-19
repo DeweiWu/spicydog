@@ -2,7 +2,7 @@ import AppKit
 
 enum AppBrand {
     static let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).map { "v" + $0 } ?? ""
-    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "辣狗"
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? L("辣狗")
 
     @MainActor static let logo = Bundle.main.url(forResource: "SpicyDogMark", withExtension: "png")
         .flatMap { NSImage(contentsOf: $0) }

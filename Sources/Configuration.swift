@@ -35,7 +35,7 @@ struct WebTool: Codable, Identifiable, Equatable {
 
     var displayName: String {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? (url?.host ?? "新工具") : title
+        return title.isEmpty ? (url?.host ?? L("新工具")) : title
     }
 
     init() {}
@@ -148,7 +148,7 @@ final class ConfigurationStore {
         } catch {
             value = Configuration()
             if defaults.object(forKey: backupKey) == nil { defaults.set(data, forKey: backupKey) }
-            loadWarning = "配置无法读取，原始数据已保留，暂不写入以免覆盖工具、脚本和订阅。"
+            loadWarning = L("配置无法读取，原始数据已保留，暂不写入以免覆盖工具、脚本和订阅。")
             try? FileHandle.standardError.write(contentsOf: Data("SpicyDog: configuration decode failed: \(error)\n".utf8))
         }
     }

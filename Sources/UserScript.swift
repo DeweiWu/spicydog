@@ -12,7 +12,7 @@ struct UserScript: Codable, Identifiable, Equatable {
         self.source = source
     }
 
-    var name: String { UserScriptMetadata(source).name ?? "未命名脚本" }
+    var name: String { UserScriptMetadata(source).name ?? L("未命名脚本") }
     var validationError: String? { UserScriptMetadata(source).error }
 
     static let hnEntry = "https://news.ycombinator.com/"
@@ -26,7 +26,7 @@ struct UserScript: Codable, Identifiable, Equatable {
     static var cardTemplate: UserScript {
         UserScript(source: """
         // ==UserScript==
-        // @name         网页工具卡适配
+        \(L("// @name         网页工具卡适配"))
         // @version      1.0.0
         // @url          https://example.com/tasks
         // @match        https://example.com/tasks*
@@ -34,22 +34,22 @@ struct UserScript: Codable, Identifiable, Equatable {
         // @grant        GM_addStyle
         // ==/UserScript==
 
-        // 1. 在网页检查器里找到列表根节点，替换 main[data-inbox]。
-        // 2. 把 .site-toolbar、.site-list-item 等改成该页面真实的选择器。
-        // 3. 先在 \(ToolCardLayout.narrowContentWidth) px 宽度验收，再检查 \(ToolCardLayout.standardContentWidth) × \(ToolCardLayout.standardContentHeight) px 和更矮的视口。
-        // CSS 会命中之后异步插入的内容，保留原链接、按钮和确认弹窗。
+        \(L("// 1. 在网页检查器里找到列表根节点，替换 main[data-inbox]。"))
+        \(L("// 2. 把 .site-toolbar、.site-list-item 等改成该页面真实的选择器。"))
+        \(L("// 3. 先在 %1$@ px 宽度验收，再检查 %2$@ × %3$@ px 和更矮的视口。", ToolCardLayout.narrowContentWidth, ToolCardLayout.standardContentWidth, ToolCardLayout.standardContentHeight))
+        \(L("// CSS 会命中之后异步插入的内容，保留原链接、按钮和确认弹窗。"))
         const root = 'main[data-inbox]';
 
         GM_addStyle(`
             @media (max-width: 420px) {
-                /* 仅在目标列表出现时清除底色。按实际结构补充铺满卡片的外层容器。 */
+                \(L("/* 仅在目标列表出现时清除底色。按实际结构补充铺满卡片的外层容器。 */"))
                 html:has(${root}), body:has(${root}), ${root}, ${root} .site-list-item {
                     background: transparent !important;
                 }
-                /* Shadow DOM 需在内部样式中为 :host 和主容器设置透明背景。
-                   保留按钮和弹窗底色，避免用 opacity 淡化整张卡片。 */
+                \(L("/* Shadow DOM 需在内部样式中为 :host 和主容器设置透明背景。"))
+                   \(L("保留按钮和弹窗底色，避免用 opacity 淡化整张卡片。 */"))
                 ${root} {
-                    /* 宿主固定浅色。color-scheme 不会阻止原站深色媒体查询，需覆盖实际子元素。 */
+                    \(L("/* 宿主固定浅色。color-scheme 不会阻止原站深色媒体查询，需覆盖实际子元素。 */"))
                     color-scheme: light !important;
                     --mnt-title: #172033;
                     --mnt-text: #263244;
@@ -107,7 +107,7 @@ struct UserScript: Codable, Identifiable, Equatable {
                     outline: 2px solid var(--mnt-accent);
                     outline-offset: 1px;
                 }
-                /* 留一个纵向滚动区。若列表自带滚动分页，保留原滚动容器。 */
+                \(L("/* 留一个纵向滚动区。若列表自带滚动分页，保留原滚动容器。 */"))
             }
         `);
         """)
@@ -118,7 +118,7 @@ struct UserScript: Codable, Identifiable, Equatable {
         let style = css.isEmpty ? "" : "GM_addStyle(\(javascriptString(css)));\n"
         return UserScript(enabled: enabled, source: """
         // ==UserScript==
-        // @name         原有网站脚本
+        \(L("// @name         原有网站脚本"))
         \(pathLine)// @run-at       document-end
         // @grant        GM_addStyle
         // ==/UserScript==
@@ -261,7 +261,7 @@ struct UserScriptMetadata {
             $0.trimmingCharacters(in: .whitespaces) == "// ==/UserScript=="
         }) else {
             code = ""
-            error = "请用 // ==/UserScript== 结束脚本头。"
+            error = L("请用 // ==/UserScript== 结束脚本头。")
             return
         }
         code = (lines[..<start] + lines[(end + 1)...]).joined(separator: "\n")
@@ -283,7 +283,7 @@ struct UserScriptMetadata {
                 if !value.contains("*"), suggestion.url != nil { entry = value }
             case "@match", "@exclude-match":
                 guard let pattern = Self.matchPattern(value) else {
-                    error = "\(key) 请使用例如 https://example.com/path* 的规则。"
+                    error = L("%1$@ 请使用例如 https://example.com/path* 的规则。", key)
                     return
                 }
                 if key == "@match" {
@@ -299,15 +299,15 @@ struct UserScriptMetadata {
             case "@notch-path": path = value
             case "@run-at":
                 guard let parsed = Timing(rawValue: value) else {
-                    error = "@run-at 支持 document-start、document-end 或 document-idle。"
+                    error = L("@run-at 支持 document-start、document-end 或 document-idle。")
                     return
                 }
                 timing = parsed
             case "@grant" where !["none", "GM_addStyle"].contains(value):
-                error = "当前支持的 @grant 为 none 或 GM_addStyle。"
+                error = L("当前支持的 @grant 为 none 或 GM_addStyle。")
                 return
             case "@require", "@resource", "@include":
-                error = "当前不支持 \(key)。"
+                error = L("当前不支持 %1$@。", key)
                 return
             default: break
             }

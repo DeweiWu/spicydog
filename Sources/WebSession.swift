@@ -282,7 +282,7 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         presentationNavigation = nil
-        updateError("页面已停止运行，请重新加载。")
+        updateError(L("页面已停止运行，请重新加载。"))
     }
 
     private func finishPresentation(_ navigation: WKNavigation?) {
@@ -347,10 +347,10 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let window = view.window, window.isVisible, window.attachedSheet == nil,
               view.alphaValue > 0, !view.isHiddenOrHasHiddenAncestor else { completion(false); return }
         let alert = NSAlert()
-        alert.messageText = frame.securityOrigin.host.isEmpty ? "网页消息" : frame.securityOrigin.host
+        alert.messageText = frame.securityOrigin.host.isEmpty ? L("网页消息") : frame.securityOrigin.host
         alert.informativeText = message
-        alert.addButton(withTitle: "确定")
-        if cancel { alert.addButton(withTitle: "取消") }
+        alert.addButton(withTitle: L("确定"))
+        if cancel { alert.addButton(withTitle: L("取消")) }
         alert.accessoryView = accessory
         alert.beginSheetModal(for: window) { response in
             completion(response == .alertFirstButtonReturn)

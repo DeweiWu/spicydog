@@ -31,25 +31,25 @@ enum RepositoryURL {
     static func validate(_ url: URL) throws {
         guard url.scheme == "https", let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
-            throw Catalog.Failure(message: "请使用不含凭据、参数或片段的 HTTPS 地址。")
+            throw Catalog.Failure(message: L("请使用不含凭据、参数或片段的 HTTPS 地址。"))
         }
     }
 
     static func check(from: URL, to: URL, hops: Int, approve: Approval?) async throws {
-        guard hops < 5 else { throw Catalog.Failure(message: "下载跳转超过 5 次，请使用最终文件地址。") }
+        guard hops < 5 else { throw Catalog.Failure(message: L("下载跳转超过 5 次，请使用最终文件地址。")) }
         try validate(to)
         let source = from.host?.lowercased(), target = to.host!.lowercased()
         if source == target && (from.port ?? 443) == (to.port ?? 443) { return }
         if source != target {
             guard publicHost(target) else {
-                throw Catalog.Failure(message: "已阻止跳转到内网或无法解析的主机。内网仓库请直接填写最终地址。")
+                throw Catalog.Failure(message: L("已阻止跳转到内网或无法解析的主机。内网仓库请直接填写最终地址。"))
             }
             if source == "github.com", target == "raw.githubusercontent.com",
                (from.port ?? 443) == 443, (to.port ?? 443) == 443 { return }
         }
         try Task.checkCancellation()
         guard let approve, await approve(from, to) else {
-            throw Catalog.Failure(message: "未授权跨站下载，请手动预览并确认来源。")
+            throw Catalog.Failure(message: L("未授权跨站下载，请手动预览并确认来源。"))
         }
     }
 

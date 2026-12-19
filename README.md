@@ -18,18 +18,12 @@ Hover over the notch to see your calendar, tasks, and headlines side by side. Mo
 
 ## Add your first card
 
-Open the DMG, drag **辣狗** to Applications, and launch it. Right-click the menu bar icon and choose Settings (工具设置…).
+Open the DMG, drag the app to Applications, and launch it. Right-click the SpicyDog menu bar icon and choose **Settings…**.
 
-- **Your own website** — Choose Cards (工具卡) → Add Card (添加工具卡), enter the URL (打开网址), and click Add (添加).
-- **Built-in example** — Open Plugin Repository (插件仓库) and click Install Example (安装示例) next to Hacker News.
+- **Add a website** — Go to **Cards → Add Card**, enter the site’s address in **Home URL**, then click **Add**.
+- **Try Hacker News** — Go to **Plugins** and click **Install Example** next to Hacker News.
 
-<details>
-<summary>View card settings and the plugin repository</summary>
-
-![Add and manage cards](docs/tools.png)
-![Install the Hacker News example](docs/plugins.png)
-
-</details>
+SpicyDog follows your Mac’s language. To switch between English and Simplified Chinese, open **System Settings → General → Language & Region → Applications**, add SpicyDog, choose a language and relaunch the app. Websites and plugin content may use their own language.
 
 ## Official plugins
 
@@ -45,9 +39,9 @@ Copy this address to subscribe to the official plugin repository.
 https://github.com/nimingzhang/spicydog
 ```
 
-1. Right-click the menu bar icon and open **Settings (工具设置…) → Plugin Repository (插件仓库)**. If you already have a subscription, click **Add Repository (添加仓库)**.
-2. Paste the address, click **Preview (预览)**, then **Subscribe (订阅仓库)**.
-3. Choose a plugin and click **Install (安装)**. Subscribing tracks new plugins and updates without installing every card.
+1. Right-click the menu bar icon and open **Settings… → Plugins**. If you already have a subscription, click **Add Repository**.
+2. Paste the address, click **Preview**, then **Subscribe**.
+3. Choose a plugin and click **Install**. Subscribing tracks new plugins and updates without installing every card.
 
 Plugin names link to their source code. **Only install scripts you trust. They can read the pages they run on.**
 
@@ -62,7 +56,7 @@ Plugin names link to their source code. **Only install scripts you trust. They c
 
 <!-- plugins:end -->
 
-For uninterrupted audio, turn off **Refresh on open (展开时自动刷新)** on the Ambient Noise card.
+For uninterrupted audio, turn off **Refresh on open** on the Ambient Noise card.
 
 ## Customize a card with AI
 
@@ -73,13 +67,13 @@ Ask AI to write a JavaScript userscript that shows only what you need, such as t
 >
 > **Scripts can read the contents of matching pages. Only run scripts you trust. Never share login credentials or unredacted private data with AI.**
 
-1. At the bottom of Cards, click Copy for AI (复制给 AI). Paste the guide into your AI chat and add your request.
+1. In **Settings… → Cards**, click **Copy AI Prompt** at the bottom. Paste the guide into your AI chat and add your request.
 
    > Create a SpicyDog userscript for https://news.ycombinator.com/ that shows only the top five stories with rank, title, and comment count. Open articles in my default browser and keep the list in the card. Return the full script.
 
-2. Copy the full script. Choose Add Card → Add Script (添加脚本) → Paste Script (粘贴脚本). Check the URL and click Add.
+2. Copy the full script. Choose **Add Card → Add Script → Paste Script**. Check **Home URL** and click **Add**.
 
-To restore the original page, turn off Enable Script (启用脚本) and save.
+To restore the original page, open **Edit Card → Edit Script**, turn off **Enable Script**, then click **Save**.
 
 [Example script](plugins/HN.user.js) · [Script guide (Chinese)](docs/scripts.md) · [Contribute a script (Chinese)](plugins/README.md)
 
