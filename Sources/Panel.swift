@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import CoreImage
 
 extension CardAccent {
     var swatch: (name: String, color: NSColor) {
@@ -418,6 +419,7 @@ private final class ToolCardView: NSView {
         page.layer?.masksToBounds = true
         controls.alphaValue = 0
         controls.isHidden = true
+        preview.wantsLayer = true
         preview.imageScaling = .scaleProportionallyUpOrDown
         preview.setAccessibilityElement(false)
         preview.isHidden = true
@@ -495,6 +497,16 @@ private final class ToolCardView: NSView {
         let error = session?.error
         let showCachedPage = preview.image != nil && (preparing || error != nil)
         let covered = preparing || showCachedPage
+        let initialLoad = preparing && !showCachedPage
+        // Only soften the cached snapshot. Keep the live page and error text sharp.
+        if preparing && showCachedPage {
+            if preview.contentFilters.isEmpty,
+               let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 1.4]) {
+                preview.contentFilters = [blur]
+            }
+        } else if !preview.contentFilters.isEmpty {
+            preview.contentFilters = []
+        }
         // Keep the cached image non-interactive, including transparent areas.
         if covered {
             page.layer?.removeAnimation(forKey: "revealPage")
@@ -509,14 +521,13 @@ private final class ToolCardView: NSView {
         }
         // Keep WebKit in the view hierarchy so frame callbacks can run under the cover.
         session?.view.alphaValue = covered ? 0 : 1
-        if preparing && window?.isVisible == true && !visibleRect.isEmpty {
+        if initialLoad && window?.isVisible == true && !visibleRect.isEmpty {
             spinner.startAnimation(nil)
         } else {
             spinner.stopAnimation(nil)
         }
-        if preview.isHidden == showCachedPage { needsLayout = true }
         preview.isHidden = !showCachedPage
-        loading.isHidden = !preparing || showCachedPage
+        loading.isHidden = !initialLoad
         errorBar.stringValue = error.map { L("加载失败 · %1$@", $0) } ?? ""
         errorBar.isHidden = preparing || error == nil
         back.isEnabled = !preparing && (session?.view.canGoBack ?? false)
@@ -577,8 +588,8 @@ private final class ToolCardView: NSView {
                                 width: toolbarWidth, height: 26)
         session?.view.frame = page.bounds
         preview.frame = page.bounds
-        spinner.frame = NSRect(x: preview.isHidden ? (page.bounds.width - 16) / 2 : page.bounds.width - 27,
-                               y: preview.isHidden ? viewportHeight / 2 + 4 : viewportHeight - 27,
+        spinner.frame = NSRect(x: (page.bounds.width - 16) / 2,
+                               y: viewportHeight / 2 + 4,
                                width: 16, height: 16)
         loading.frame = NSRect(x: 12, y: viewportHeight / 2 - 25, width: max(1, width - 26), height: 20)
         errorBar.frame = NSRect(x: 10, y: max(0, viewportHeight - 47), width: max(1, width - 22), height: 41)
