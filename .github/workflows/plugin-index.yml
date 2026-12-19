@@ -5,6 +5,8 @@ on:
     paths: &inputs
       - 'plugins/**'
       - 'index.json'
+      - 'README.md'
+      - 'README.zh-CN.md'
       - '.github/plugin-index.py'
       - '.github/workflows/plugin-index.yml'
   pull_request:
@@ -35,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Update only the catalog
+      - name: Update catalog and bilingual plugin lists
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -43,9 +45,9 @@ jobs:
             git fetch origin main
             git reset --hard FETCH_HEAD
             python3 -I .github/plugin-index.py
-            git add -- index.json
+            git add -- index.json README.md README.zh-CN.md
             if git diff --cached --quiet; then exit 0; fi
-            git commit -m 'Update plugin index'
+            git commit -m 'Update plugin index and README lists'
             if git push origin HEAD:main; then exit 0; fi
           done
           exit 1

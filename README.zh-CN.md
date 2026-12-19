@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/nimingzhang/spicydog/releases/latest/download/SpicyDog.dmg"><strong>下载 SpicyDog.dmg ↓</strong></a> ·
   <a href="https://github.com/nimingzhang/spicydog/releases">版本记录</a> ·
-  <a href="plugins/">脚本库</a><br>
+  <a href="#官方插件">订阅插件</a><br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a><br>
   <sub>Apple 芯片 · macOS 13 及以上 · 无刘海也可通过菜单栏或快捷键展开</sub>
 </p>
@@ -33,9 +33,36 @@
 
 ## 官方插件
 
-在设置中添加以下仓库地址，即可浏览可用插件。安装前请先检查脚本内容。
+<p align="center">
+  <a href="docs/hn.png"><img src="docs/hn.png" width="32%" alt="Hacker News 热榜"></a>
+  <a href="docs/sspai.png"><img src="docs/sspai.png" width="32%" alt="少数派精选"></a>
+  <a href="docs/ambient-noise.png"><img src="docs/ambient-noise.png" width="32%" alt="迷你白噪音"></a>
+</p>
 
-`https://github.com/nimingzhang/spicydog`
+复制下方地址即可订阅辣狗官方插件仓库。
+
+```text
+https://github.com/nimingzhang/spicydog
+```
+
+1. 右键点击菜单栏的辣狗图标，进入「工具设置…」→「插件仓库」。如果已订阅其他仓库，先点「添加仓库」。
+2. 粘贴地址，点击「预览」，确认仓库名称为 SpicyDog 后点击「订阅仓库」。
+3. 选择需要的插件，点击「安装」。订阅后会跟踪新插件和版本变化，不会自动安装所有卡片。
+
+点击插件名可查看源码。**脚本可以读取匹配页面的内容，请只安装可信脚本。**
+
+<!-- plugins:start -->
+
+| 插件 | 功能 |
+| --- | --- |
+| [迷你白噪音](plugins/AmbientNoise.user.js) | 把 A Soft Murmur 变成刘海里的迷你混音台：一键场景、逐轨调音、播放与静音 |
+| [Gmail 邮件雷达](plugins/GmailRadar.user.js) | 未读验证码置顶一键复制，VIP 重要邮件高亮提醒 |
+| [Hacker News 热榜](plugins/HN.user.js) | 浏览首页文章、得分和评论 |
+| [少数派精选](plugins/SSPai.user.js) | 把少数派首页整理成杂志风精选列表，显示作者、点赞与评论，点击在默认浏览器打开 |
+
+<!-- plugins:end -->
+
+使用迷你白噪音时，建议在编辑工具卡时关闭「展开时自动刷新」，避免再次展开面板时打断播放。
 
 ## 用 AI 定制工具卡
 

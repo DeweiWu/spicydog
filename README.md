@@ -7,7 +7,7 @@ Hover over the notch to see your calendar, tasks, and headlines side by side. Mo
 <p align="center">
   <a href="https://github.com/nimingzhang/spicydog/releases/latest/download/SpicyDog.dmg"><strong>Download SpicyDog.dmg ↓</strong></a> ·
   <a href="https://github.com/nimingzhang/spicydog/releases">Releases</a> ·
-  <a href="plugins/">Scripts</a><br>
+  <a href="#official-plugins">Subscribe to plugins</a><br>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a><br>
   <sub>Apple silicon · macOS 13 or later · On Macs without a notch, use the menu bar icon or a keyboard shortcut.</sub>
 </p>
@@ -33,9 +33,36 @@ Open the DMG, drag **辣狗** to Applications, and launch it. Right-click the me
 
 ## Official plugins
 
-In Settings, add the repository below to browse available plugins. Review scripts before installing them.
+<p align="center">
+  <a href="docs/hn.png"><img src="docs/hn.png" width="32%" alt="Hacker News"></a>
+  <a href="docs/sspai.png"><img src="docs/sspai.png" width="32%" alt="SSPai"></a>
+  <a href="docs/ambient-noise.png"><img src="docs/ambient-noise.png" width="32%" alt="Ambient Noise"></a>
+</p>
 
-`https://github.com/nimingzhang/spicydog`
+Copy this address to subscribe to the official plugin repository.
+
+```text
+https://github.com/nimingzhang/spicydog
+```
+
+1. Right-click the menu bar icon and open **Settings (工具设置…) → Plugin Repository (插件仓库)**. If you already have a subscription, click **Add Repository (添加仓库)**.
+2. Paste the address, click **Preview (预览)**, then **Subscribe (订阅仓库)**.
+3. Choose a plugin and click **Install (安装)**. Subscribing tracks new plugins and updates without installing every card.
+
+Plugin names link to their source code. **Only install scripts you trust. They can read the pages they run on.**
+
+<!-- plugins:start -->
+
+| Plugin | What it does |
+| --- | --- |
+| [Ambient Noise](plugins/AmbientNoise.user.js) | Mix rain, wind and other sounds or choose a preset. |
+| [Gmail Radar](plugins/GmailRadar.user.js) | Copy verification codes and highlight mail from VIP senders. |
+| [Hacker News](plugins/HN.user.js) | Browse top stories, scores and discussions. |
+| [SSPai](plugins/SSPai.user.js) | Browse featured articles and open them in your default browser. |
+
+<!-- plugins:end -->
+
+For uninterrupted audio, turn off **Refresh on open (展开时自动刷新)** on the Ambient Noise card.
 
 ## Customize a card with AI
 
