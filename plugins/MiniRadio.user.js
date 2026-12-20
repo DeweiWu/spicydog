@@ -271,9 +271,12 @@
       ta.value = text;
       ta.setAttribute('readonly', '');
       ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '-9999px';
       ta.style.opacity = '0';
       ta.style.pointerEvents = 'none';
-      document.body.appendChild(ta);
+      const host = document.getElementById(ROOT_ID) || document.body;
+      host.appendChild(ta);
       ta.select();
       const ok = document.execCommand('copy');
       ta.remove();
@@ -549,7 +552,6 @@
     function paintCurrentChannel() {
       const ch = getCurrentChannel();
       if (!ch) return;
-      currentId = ch.id;
       chName.textContent = ch.title;
       genreBadge.textContent = formatGenre(ch.genre);
       const l = formatListeners(ch.listeners);
@@ -574,9 +576,10 @@
 
       setTrackDisplay(ch.lastPlaying || ch.description || ch.title);
 
+      const activeId = channels.some(c => c.id === currentId) ? currentId : ch.id;
       const rows = listWrap.querySelectorAll('.sdr-row');
       for (const row of rows) {
-        const active = row.dataset.id === currentId;
+        const active = row.dataset.id === activeId;
         row.classList.toggle('is-active', active);
         row.classList.toggle('is-playing', active && playState === 'playing');
         row.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -641,8 +644,13 @@
       listWrap.replaceChildren(frag);
     }
 
+    let activeStream = null;
+    let probingToken = 0;
+
     function stopAudio() {
       playToken++;
+      activeStream = null;
+      probingToken = 0;
       try {
         audio.pause();
         audio.removeAttribute('src');
@@ -652,8 +660,33 @@
       paintPlayState();
     }
 
+    async function tryFromIndex(id, urls, startIdx, token) {
+      for (let i = startIdx; i < urls.length; i++) {
+        if (token !== playToken) return false;
+        probingToken = token;
+        const ok = await tryPlayUrl(urls[i], token);
+        if (probingToken === token) probingToken = 0;
+        if (ok) {
+          if (token === playToken) {
+            activeStream = { token, id, urls, index: i };
+            playState = 'playing';
+            paintPlayState();
+          }
+          return true;
+        }
+      }
+      if (token === playToken) {
+        activeStream = null;
+        playState = 'error';
+        paintPlayState();
+      }
+      return false;
+    }
+
     async function startStream(id) {
       const token = ++playToken;
+      activeStream = null;
+      probingToken = token;
       try {
         audio.pause();
         audio.removeAttribute('src');
@@ -666,22 +699,7 @@
       const urls = await resolveStreams(id, streamCache);
       if (token !== playToken) return;
 
-      for (let i = 0; i < urls.length; i++) {
-        if (token !== playToken) return;
-        const ok = await tryPlayUrl(urls[i], token);
-        if (ok) {
-          if (token === playToken) {
-            playState = 'playing';
-            paintPlayState();
-          }
-          return;
-        }
-      }
-
-      if (token === playToken) {
-        playState = 'error';
-        paintPlayState();
-      }
+      await tryFromIndex(id, urls, 0, token);
     }
 
     function tryPlayUrl(url, token) {
@@ -743,6 +761,22 @@
     audio.addEventListener('pause', () => {
       if (!audio.src || playState === 'playing') {
         playState = 'paused';
+        paintPlayState();
+      }
+    });
+    audio.addEventListener('error', () => {
+      if (!activeStream || activeStream.token !== playToken) return;
+      if (probingToken === playToken) return;
+      if (playState !== 'playing' && playState !== 'loading') return;
+      const { token, id, urls, index } = activeStream;
+      activeStream = null;
+      const nextIdx = index + 1;
+      if (nextIdx < urls.length) {
+        playState = 'loading';
+        paintPlayState();
+        tryFromIndex(id, urls, nextIdx, token);
+      } else {
+        playState = 'error';
         paintPlayState();
       }
     });
