@@ -884,13 +884,16 @@
     origBtn.addEventListener('click', () => setOriginalMode(!document.body.classList.contains('sd-radio-original')));
     collapseBtn.addEventListener('click', () => setOriginalMode(false));
 
+    let channelsReqSeq = 0;
     async function fetchChannels() {
+      const reqSeq = ++channelsReqSeq;
       try {
         const res = await fetch('/channels.json', { cache: 'no-store' });
         if (!res.ok) return;
         const json = await res.json();
+        if (reqSeq !== channelsReqSeq) return;
         if (!json || !Array.isArray(json.channels) || !json.channels.length) return;
-        channels = json.channels.map(c => ({
+        const nextChannels = json.channels.map(c => ({
           id: String(c.id || ''),
           title: String(c.title || c.id || ''),
           description: String(c.description || ''),
@@ -899,9 +902,43 @@
           lastPlaying: String(c.lastPlaying || ''),
           image: String(c.image || c.largeimage || '')
         })).filter(c => c.id);
-        if (!channels.some(c => c.id === currentId)) {
-          currentId = channels[0].id;
+        if (!nextChannels.length) return;
+
+        const prevChannel = channels.find(c => c.id === currentId) || null;
+        const hasCurrent = nextChannels.some(c => c.id === currentId);
+        const playbackActive = playState === 'playing'
+          || playState === 'loading'
+          || !!(activeStream && activeStream.token === playToken)
+          || (probingToken > 0 && probingToken === playToken)
+          || (!audio.paused && !!audio.src);
+
+        let fellBack = false;
+        if (!hasCurrent) {
+          if (playbackActive && prevChannel) {
+            nextChannels.push(prevChannel);
+          } else {
+            fellBack = true;
+          }
         }
+
+        channels = nextChannels;
+
+        if (fellBack) {
+          const fallbackId = channels[0].id;
+          if (playbackActive) {
+            renderList();
+            selectChannel(fallbackId, true);
+          } else {
+            stopAudio();
+            currentId = fallbackId;
+            saveState({ channelId: currentId });
+            paintCurrentChannel();
+            renderList();
+            fetchCurrentSong(currentId);
+          }
+          return;
+        }
+
         paintCurrentChannel();
         renderList();
       } catch (_) {}
