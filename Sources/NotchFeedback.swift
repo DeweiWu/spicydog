@@ -8,6 +8,8 @@ final class NotchFeedback {
     private let window: NSPanel
     private let color = CAGradientLayer()
     private let highlight = CALayer()
+    private var maskSize = CGSize.zero
+    private var maskHasNotch = false
     private var generation = 0
 
     init() {
@@ -47,17 +49,26 @@ final class NotchFeedback {
                            width: region.width + 2 * margin, height: height)
         window.setFrame(frame, display: false)
         let canvas = CGRect(origin: .zero, size: frame.size)
-        let path = edgePath(in: canvas, hasNotch: hasNotch)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let duration = hasNotch ? max(0.15, min(delay / 0.82, 0.60)) : max(0.30, min(delay, 0.42)) / 0.70
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        color.frame = canvas
-        color.mask = glowMask(in: canvas, along: path)
-        highlight.frame = canvas
+        if maskSize != canvas.size || maskHasNotch != hasNotch {
+            maskSize = canvas.size
+            maskHasNotch = hasNotch
+            let path = edgePath(in: canvas, hasNotch: hasNotch)
+            color.frame = canvas
+            color.mask = glowMask(in: canvas, along: path)
+            highlight.frame = canvas
+            highlight.mask = glowMask(in: canvas, along: path, moving: true)
+        }
         highlight.isHidden = reduceMotion
-        highlight.mask = reduceMotion ? nil : glowMask(in: canvas, along: path, movingFor: duration)
+        if reduceMotion {
+            stopChase()
+        } else if let mask = highlight.mask {
+            addChase(to: mask, duration: duration)
+        }
         CATransaction.commit()
         window.alphaValue = 1
         window.orderFrontRegardless()
@@ -83,7 +94,7 @@ final class NotchFeedback {
         return path
     }
 
-    private func glowMask(in canvas: CGRect, along path: CGPath, movingFor duration: TimeInterval? = nil) -> CALayer {
+    private func glowMask(in canvas: CGRect, along path: CGPath, moving: Bool = false) -> CALayer {
         let mask = CALayer()
         mask.frame = canvas
         // Layer progressively narrower, brighter strokes to feather the light without a solid border.
@@ -99,16 +110,13 @@ final class NotchFeedback {
             stroke.strokeColor = NSColor.white.withAlphaComponent(band.alpha).cgColor
             stroke.lineWidth = band.width
             stroke.lineCap = .round
-            if let duration {
-                stroke.strokeEnd = 0
-                addChase(to: stroke, duration: duration)
-            }
+            if moving { stroke.strokeEnd = 0 }
             mask.addSublayer(stroke)
         }
         return mask
     }
 
-    private func addChase(to stroke: CAShapeLayer, duration: TimeInterval) {
+    private func addChase(to mask: CALayer, duration: TimeInterval) {
         let leading = CAKeyframeAnimation(keyPath: "strokeEnd")
         leading.values = [0, 1, 1]
         leading.keyTimes = [0, 0.82, 1]
@@ -121,13 +129,22 @@ final class NotchFeedback {
         chase.animations = [leading, trailing]
         chase.duration = duration
         chase.repeatCount = .infinity
-        stroke.add(chase, forKey: "chase")
+        for stroke in mask.sublayers ?? [] {
+            stroke.add(chase, forKey: "chase")
+        }
+    }
+
+    private func stopChase() {
+        for stroke in highlight.mask?.sublayers ?? [] {
+            stroke.removeAnimation(forKey: "chase")
+        }
     }
 
     func end() {
         generation += 1
         guard window.isVisible else { return }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            stopChase()
             window.orderOut(nil)
             return
         }
@@ -138,6 +155,7 @@ final class NotchFeedback {
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == closingGeneration else { return }
+                self.stopChase()
                 self.window.orderOut(nil)
             }
         }
@@ -145,6 +163,7 @@ final class NotchFeedback {
 
     func cancel() {
         generation += 1
+        stopChase()
         window.orderOut(nil)
     }
 }

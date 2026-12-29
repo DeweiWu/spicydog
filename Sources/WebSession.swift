@@ -182,13 +182,13 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Reopening a card must not replay an earlier form submission.
         let canReload = error == nil && mainFrameMethod == "GET" && view.backForwardList.currentItem != nil
         switch PresentationAction.decide(firstOpen: firstOpen, refreshOnOpen: refreshOnOpen,
-                                         preparing: isPreparing, canReload: canReload) {
+                                         preparing: isPreparing || view.isLoading, canReload: canReload) {
         case .keep:
             return
         case .openEntry:
             presentationNavigation = open(entryURL)
         case .reload:
-            presentationNavigation = view.reloadFromOrigin() ?? open(entryURL)
+            presentationNavigation = view.reload() ?? open(entryURL)
         }
         onStatusChange?()
     }
@@ -209,63 +209,67 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         updateError(nil)
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let navigation, presentationNavigation === navigation else { return }
+        // Reveal the main document independently of images and subframes.
+        webView.callAsyncJavaScript(Self.waitForCard, arguments: ["adapter": hasAdapter],
+                                    in: nil, in: .defaultClient) { [weak self, weak navigation] result in
+            guard case .success = result, let self, let navigation,
+                  self.presentationNavigation === navigation else { return }
+            self.finishPresentation(navigation)
+            self.updateError(nil)
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let url = webView.url { lastRequest = URLRequest(url: url) }
         if dashboardOverflow { syncScrollMode() }
         documentRevision += 1
-        guard hasAdapter, let navigation, presentationNavigation === navigation else {
+        if hasAdapter, let navigation, presentationNavigation === navigation {
+            // Hidden pages can throttle both JS timers and animation frames.
+            let timeout = DispatchWorkItem { [weak self, weak navigation] in
+                guard let self, let navigation, self.presentationNavigation === navigation else { return }
+                self.finishPresentation(navigation)
+                self.updateError(nil)
+            }
+            settleTimeout = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+        } else {
             finishPresentation(navigation)
             updateError(nil)
-            return
-        }
-        // A script can still be rebuilding the card after the main frame finishes.
-        let reveal = { [weak self, weak navigation] in
-            guard let self, let navigation, self.presentationNavigation === navigation else { return }
-            self.finishPresentation(navigation)
-            self.updateError(nil)
-        }
-        let timeout = DispatchWorkItem(block: reveal)
-        settleTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
-        webView.callAsyncJavaScript(Self.waitForCard, arguments: [:], in: nil, in: .defaultClient) { _ in
-            reveal()
         }
     }
 
     static let waitForCard = """
+    if (document.readyState === 'loading') {
+        await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
+    }
+    if (!adapter) return true;
     return await new Promise(resolve => {
         const root = document.documentElement;
-        const start = performance.now();
-        let quiet, limit, frame, paintLimit, done = false;
+        let frame, paintLimit, limit;
         const finish = () => {
-            if (done) return;
-            done = true;
             observer.disconnect();
-            clearTimeout(quiet);
             clearTimeout(limit);
             clearTimeout(paintLimit);
             cancelAnimationFrame(frame);
             resolve(true);
         };
-        const painted = () => {
-            paintLimit = setTimeout(finish, 150);
+        const changed = () => {
+            cancelAnimationFrame(frame);
+            clearTimeout(paintLimit);
+            if (root.getAttribute('data-spicydog-ready') === 'false') return;
+            // During notch hover the panel is still hidden. WebKit may suspend
+            // frame callbacks, but document-end scripts have already run.
+            if (document.hidden) {
+                paintLimit = setTimeout(finish, 0);
+                return;
+            }
+            paintLimit = setTimeout(finish, 34);
             frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
         };
-        const changed = () => {
-            clearTimeout(paintLimit);
-            clearTimeout(quiet);
-            cancelAnimationFrame(frame);
-            const state = root.getAttribute('data-spicydog-ready');
-            if (state === 'true') {
-                observer.disconnect();
-                painted();
-            } else if (state !== 'false') {
-                quiet = setTimeout(painted, Math.max(280, 600 - (performance.now() - start)));
-            }
-        };
         const observer = new MutationObserver(changed);
-        observer.observe(root, { subtree: true, childList: true, characterData: true,
-            attributes: true, attributeFilter: ['class','style','hidden','data-spicydog-ready'] });
+        observer.observe(root, { attributes: true, attributeFilter: ['data-spicydog-ready'] });
         limit = setTimeout(finish, 2800);
         changed();
     });

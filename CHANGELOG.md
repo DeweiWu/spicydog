@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.7
+
+### What's New
+
+- Cards can show content while images and embedded frames are still loading. Reopening the panel lets an active request finish.
+- SpicyDog reuses notch and card animations and skips redundant layout work when you reopen the panel.
+- The app stops the glow animation when hidden and skips repeated screen checks while the pointer rests outside the notch.
+
+### 更新内容
+
+- 卡片可以在图片和嵌入页面加载完成前显示内容。加载中再次展开面板，会继续当前请求。
+- 反复展开面板时，复用刘海光效和卡片入场动画，减少重复布局，保留原有动效。
+- 刘海光效隐藏后停止播放。鼠标停在触发区域外时，减少后台屏幕检测。
+
 ## 0.2.6
 
 ### What's New

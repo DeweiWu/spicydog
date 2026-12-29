@@ -31,6 +31,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var waitingForPanelEntry = false
     private var hoverBlocked = false
     private var pointerWasDown = false
+    private var idlePointer: NSPoint?
     private var activeTrigger: NotchHoverRegion?
     private var activeDisplay: CGDirectDisplayID?
     private var observedScreenChanges: NSObjectProtocol?
@@ -177,6 +178,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func configureMascot() {
+        idlePointer = nil
         let preferences = store.value.panel
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 && notchTrigger($0) != nil }
         let enabled = preferences.hoverEnabled && (preferences.notchMascot ?? true)
@@ -208,8 +210,12 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         defer { updatePolling() }
         if !panel.isVisible && hoverSince == nil && !store.value.panel.hoverEnabled { return }
         let point = NSEvent.mouseLocation
-        let time = ProcessInfo.processInfo.systemUptime
         let isDown = NSEvent.pressedMouseButtons != 0
+        // No screen queries while the pointer rests outside the trigger.
+        if !panel.isVisible, hoverSince == nil, !hoverBlocked, settingsWindow == nil,
+           !isDown, !pointerWasDown, idlePointer == point { return }
+        idlePointer = nil
+        let time = ProcessInfo.processInfo.systemUptime
         let didPress = isDown && !pointerWasDown
         pointerWasDown = isDown
         let preferences = store.value.panel
@@ -237,6 +243,7 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let pointerOverSettings = settingsWindow.map { $0.isVisible && $0.frame.contains(point) } ?? false
         guard preferences.hoverEnabled, !pointerOverSettings,
               let screen = NSScreen.screens.first(where: { notchTrigger($0)?.contains(point) == true || mascot.contains(point, on: $0) }) else {
+            if !pointerOverSettings { idlePointer = point }
             hoverBlocked = false
             if hoverSince != nil {
                 notchFeedback.cancel()
@@ -393,10 +400,12 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let tool = activeTools[id], let url = tool.url else { return nil }
         let existing = sessions[id]
         let session = existing ?? WebSession(tool: tool)
-        sessions[id] = session
-        session.onStatusChange = { [weak self] in self?.content.updateStatus(for: id) }
+        if existing == nil {
+            sessions[id] = session
+            session.onStatusChange = { [weak self] in self?.content.updateStatus(for: id) }
+            session.onScrollBoundary = { [weak self] delta in self?.content.scrollDashboard(by: delta, from: id) }
+        }
         session.dashboardOverflow = content.canScroll
-        session.onScrollBoundary = { [weak self] delta in self?.content.scrollDashboard(by: delta, from: id) }
         session.refreshForPresentation(entryURL: url, firstOpen: existing == nil, refreshOnOpen: tool.refreshOnOpen)
         return session
     }
@@ -462,6 +471,10 @@ final class ToolApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 sessions.removeValue(forKey: id)
                 continue
             }
+        }
+        if previous != next {
+            activeTools.removeAll()
+            content.invalidateConfiguration(keeping: sessions)
         }
         store.update(draft)
         syncStatusItem()

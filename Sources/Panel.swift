@@ -1,3 +1,4 @@
+import WebKit
 import AppKit
 import QuartzCore
 import CoreImage
@@ -129,37 +130,56 @@ final class PanelContent: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+    private var configuredTools: [WebTool] = []
+    private var configuredTransparency: Double?
+    private var lastPointer: NSPoint?
+
+    func invalidateConfiguration(keeping sessions: [UUID: WebSession]) {
+        configuredTools.removeAll()
+        configuredTransparency = nil
+        for (id, card) in cards where sessions[id] == nil { card.connect(nil) }
+    }
+
     func present(_ tools: [WebTool], sessions: [UUID: WebSession], transparency: Double) {
         updating = true
-        let visibleIDs = Set(tools.map(\.id))
-        for id in cards.keys.filter({ !visibleIDs.contains($0) }) {
-            cards.removeValue(forKey: id)?.removeFromSuperview()
-        }
-        order = tools.map(\.id)
-        for tool in tools {
-            let card: ToolCardView
-            if let existing = cards[tool.id] {
-                card = existing
-            } else {
-                card = ToolCardView()
-                cards[tool.id] = card
-                row.addSubview(card)
+        lastPointer = nil
+        if configuredTransparency != transparency || configuredTools != tools {
+            configuredTools = tools
+            configuredTransparency = transparency
+            let visibleIDs = Set(tools.map(\.id))
+            for id in cards.keys.filter({ !visibleIDs.contains($0) }) {
+                cards.removeValue(forKey: id)?.removeFromSuperview()
             }
-            card.setGlass(transparency)
-            card.accent = tool.accent ?? .peach
-            card.configureRefresh(tool.refreshOnOpen) { [weak self, id = tool.id] enabled in
-                self?.setRefreshOnOpen?(id, enabled)
+            order = tools.map(\.id)
+            for tool in tools {
+                let card: ToolCardView
+                if let existing = cards[tool.id] {
+                    card = existing
+                } else {
+                    card = ToolCardView()
+                    cards[tool.id] = card
+                    row.addSubview(card)
+                }
+                card.setGlass(transparency)
+                card.accent = tool.accent ?? .peach
+                card.configureRefresh(tool.refreshOnOpen) { [weak self, id = tool.id] enabled in
+                    self?.setRefreshOnOpen?(id, enabled)
+                }
+                card.present(name: tool.displayName, session: sessions[tool.id])
             }
-            card.present(name: tool.displayName, session: sessions[tool.id])
+            scroll.isHidden = tools.isEmpty
+            emptyCard.isHidden = !tools.isEmpty
+            needsLayout = true
+        } else {
+            for id in visibleIDs { cards[id]?.resetControls() }
         }
-        scroll.isHidden = tools.isEmpty
-        emptyCard.isHidden = !tools.isEmpty
-        needsLayout = true
         layoutSubtreeIfNeeded()
-        scroll.contentView.scroll(to: .zero)
-        scroll.reflectScrolledClipView(scroll.contentView)
-        prepared.removeAll()
-        self.visibleIDs.removeAll()
+        if scroll.contentView.bounds.origin != .zero {
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        prepared.removeAll(keepingCapacity: true)
+        self.visibleIDs.removeAll(keepingCapacity: true)
         scrollingUntil = 0
         updating = false
         refreshViewport()
@@ -167,6 +187,7 @@ final class PanelContent: NSView {
 
     @objc private func viewportChanged() {
         guard !updating, window?.isVisible == true else { return }
+        lastPointer = nil
         scrollingUntil = ProcessInfo.processInfo.systemUptime + 0.14
         refreshViewport(force: false)
     }
@@ -198,6 +219,12 @@ final class PanelContent: NSView {
     private let entranceKey = "deckEntrance"
 
     private var entranceRevision = 0
+    private struct Entrance: Hashable {
+        let dx: CGFloat
+        let flipped: Bool
+        let duration: Double
+    }
+    private var entranceAnimations: [Entrance: CAAnimationGroup] = [:]
 
     func cancelEntrance() {
         entranceRevision &+= 1
@@ -218,37 +245,50 @@ final class PanelContent: NSView {
         let visible = order.filter { visibleIDs.contains($0) }.compactMap { cards[$0] }
         let views: [NSView] = order.isEmpty ? [emptyCard] : visible
         let light = ProcessInfo.processInfo.isLowPowerModeEnabled || visible.count > 5
+        if entranceAnimations.count > 12 { entranceAnimations.removeAll(keepingCapacity: true) }
         // Keep WebKit at its final size. Animate only the presentation layer.
         for view in views {
             guard let layer = view.layer else { continue }
             let dx = order.isEmpty ? 0 : viewport.midX - view.frame.midX
             let delay = (fast || light) ? 0 : min(0.075, Double(abs(dx)) * 0.00012) + (view.frame.minY > 20 ? 0.05 : 0)
             let duration = light ? 0.21 : (fast ? 0.22 : 0.34)
-            let motion = CAKeyframeAnimation(keyPath: "transform")
-            func pose(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat) -> NSValue {
-                let move = CATransform3DMakeTranslation(x, view.isFlipped ? -y : y, 0)
-                return NSValue(caTransform3D: CATransform3DScale(move, scale, scale, 1))
-            }
-            if light {
-                motion.values = [pose(0, 18, 1), pose(0, 0, 1)]
-                motion.timingFunctions = [CAMediaTimingFunction(name: .easeOut)]
+            let key = Entrance(dx: light ? 0 : dx, flipped: view.isFlipped, duration: duration)
+            let group: CAAnimationGroup
+            if let cached = entranceAnimations[key] {
+                group = cached
             } else {
-                motion.values = [pose(dx * 0.19, 67, 0.82), pose(0, -3, 1.008), pose(0, 0, 1)]
-                motion.keyTimes = [0, 0.72, 1]
-                motion.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.28, 1),
-                                          CAMediaTimingFunction(name: .easeInEaseOut)]
+                let motion = CAKeyframeAnimation(keyPath: "transform")
+                func pose(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat) -> NSValue {
+                    let move = CATransform3DMakeTranslation(x, view.isFlipped ? -y : y, 0)
+                    return NSValue(caTransform3D: CATransform3DScale(move, scale, scale, 1))
+                }
+                if light {
+                    motion.values = [pose(0, 18, 1), pose(0, 0, 1)]
+                    motion.timingFunctions = [CAMediaTimingFunction(name: .easeOut)]
+                } else {
+                    motion.values = [pose(dx * 0.19, 67, 0.82), pose(0, -3, 1.008), pose(0, 0, 1)]
+                    motion.keyTimes = [0, 0.72, 1]
+                    motion.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.28, 1),
+                                              CAMediaTimingFunction(name: .easeInEaseOut)]
+                }
+                motion.duration = duration
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0
+                fade.toValue = 1
+                fade.duration = duration * 0.52
+                group = CAAnimationGroup()
+                group.animations = [motion, fade]
+                group.duration = duration
+                group.fillMode = .backwards
+                entranceAnimations[key] = group
             }
-            motion.duration = duration
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0
-            fade.toValue = 1
-            fade.duration = duration * 0.52
-            let group = CAAnimationGroup()
-            group.animations = [motion, fade]
-            group.duration = duration
+            // CALayer copies the animation, including its per-card start time.
             group.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
-            group.fillMode = .backwards
-            (view as? ToolCardView)?.deferPreview = true
+            guard let card = view as? ToolCardView, card.needsPreview else {
+                layer.add(group, forKey: entranceKey)
+                continue
+            }
+            card.deferPreview = true
             CATransaction.begin()
             CATransaction.setCompletionBlock { [weak self, weak view] in
                 guard self?.entranceRevision == revision, let card = view as? ToolCardView else { return }
@@ -262,6 +302,8 @@ final class PanelContent: NSView {
 
     func trackPointer(_ point: NSPoint) {
         let scrolling = ProcessInfo.processInfo.systemUptime < scrollingUntil
+        if !scrolling && lastPointer == point { return }
+        lastPointer = scrolling ? nil : point
         for id in visibleIDs {
             guard let card = cards[id] else { continue }
             let local = scrolling ? NSPoint(x: -1, y: -1) : card.convert(point, from: nil)
@@ -280,7 +322,10 @@ final class PanelContent: NSView {
         scroll.reflectScrolledClipView(clip)
     }
 
-    func updateStatus(for id: UUID) { cards[id]?.updateStatus() }
+    func updateStatus(for id: UUID) {
+        lastPointer = nil
+        if visibleIDs.contains(id) { cards[id]?.updateStatus() }
+    }
 
     override func layout() {
         super.layout()
@@ -478,6 +523,7 @@ private final class ToolCardView: NSView {
         self.session = session
         let nextView = session?.view
         if installedView !== nextView {
+            displayed = nil
             installedView?.removeFromSuperview()
             installedView = nextView
             preview.image = nil
@@ -492,12 +538,29 @@ private final class ToolCardView: NSView {
         updateStatus()
     }
 
+    private struct DisplayState: Equatable {
+        let preparing: Bool
+        let error: String?
+        let cached: Bool
+        let back: Bool
+        let home: Bool
+        let connected: Bool
+        let spinning: Bool
+    }
+    private var displayed: DisplayState?
+
     func updateStatus() {
         let preparing = session?.isPreparing == true
         let error = session?.error
         let showCachedPage = preview.image != nil && (preparing || error != nil)
         let covered = preparing || showCachedPage
         let initialLoad = preparing && !showCachedPage
+        let state = DisplayState(preparing: preparing, error: error, cached: showCachedPage,
+            back: session?.view.canGoBack ?? false, home: session?.homeURL != nil, connected: session != nil,
+            spinning: initialLoad && window?.isVisible == true && !visibleRect.isEmpty)
+        defer { if !preparing, error == nil { cachePreviewIfNeeded() } }
+        guard state != displayed else { return }
+        displayed = state
         // Only soften the cached snapshot. Keep the live page and error text sharp.
         if preparing && showCachedPage {
             if preview.contentFilters.isEmpty,
@@ -521,7 +584,7 @@ private final class ToolCardView: NSView {
         }
         // Keep WebKit in the view hierarchy so frame callbacks can run under the cover.
         session?.view.alphaValue = covered ? 0 : 1
-        if initialLoad && window?.isVisible == true && !visibleRect.isEmpty {
+        if state.spinning {
             spinner.startAnimation(nil)
         } else {
             spinner.stopAnimation(nil)
@@ -530,27 +593,43 @@ private final class ToolCardView: NSView {
         loading.isHidden = !initialLoad
         errorBar.stringValue = error.map { L("加载失败 · %1$@", $0) } ?? ""
         errorBar.isHidden = preparing || error == nil
-        back.isEnabled = !preparing && (session?.view.canGoBack ?? false)
+        back.isEnabled = !preparing && state.back
         home.isEnabled = session?.homeURL != nil
         reload.isEnabled = !preparing && session != nil
-        if !preparing, error == nil { cachePreviewIfNeeded() }
     }
 
-    func stopLoadingAnimation() { spinner.stopAnimation(nil) }
+    func stopLoadingAnimation() {
+        guard displayed?.spinning == true else { return }
+        displayed = nil
+        spinner.stopAnimation(nil)
+    }
 
     var deferPreview = false
+    var needsPreview: Bool {
+        guard let session else { return false }
+        return session.isPreparing || session.view.isLoading || previewRevision != session.documentRevision
+    }
 
     private func cachePreviewIfNeeded() {
-        guard !deferPreview else { return }
-        guard let session, session.documentRevision > 0,
+        guard !deferPreview, captureInProgress == nil else { return }
+        guard let session, !session.view.isLoading, session.documentRevision > 0,
               window?.isVisible == true, !visibleRect.isEmpty, !session.view.bounds.isEmpty else { return }
         let revision = session.documentRevision
-        guard previewRevision != revision, captureInProgress != revision else { return }
+        guard previewRevision != revision else { return }
         captureInProgress = revision
-        session.view.takeSnapshot(with: nil) { [weak self, weak session] image, _ in
+        let configuration = WKSnapshotConfiguration()
+        // The preview is blurred during refresh. One pixel per point is sufficient.
+        configuration.snapshotWidth = NSNumber(value: Double(session.view.bounds.width / (window?.backingScaleFactor ?? 1)))
+        session.view.takeSnapshot(with: configuration) { [weak self, weak session] image, _ in
             guard let self, let session, self.session === session, self.captureInProgress == revision else { return }
             self.captureInProgress = nil
-            guard let image, session.documentRevision == revision, !session.isPreparing, session.error == nil else { return }
+            guard !session.isPreparing, session.error == nil else { return }
+            guard session.documentRevision == revision else {
+                self.cachePreviewIfNeeded()
+                return
+            }
+            guard let image else { return }
+            image.size = session.view.bounds.size
             self.preview.image = image
             self.previewRevision = revision
         }
@@ -612,7 +691,12 @@ private final class ToolCardView: NSView {
         // Keep the backdrop at full strength so unblurred desktop pixels never bleed through.
         let amount = CGFloat(transparency)
         tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(pow(1 - amount / 0.8, 3)).cgColor
+        resetControls()
+    }
+
+    func resetControls() {
         pointerInPage = false
+        guard showingControls || !controls.isHidden else { return }
         showingControls = false
         controls.isHidden = true
         controls.alphaValue = 0
