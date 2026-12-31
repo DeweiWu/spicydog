@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.8
+
+### What's New
+
+- Added the V2EX Hot plugin to the official catalog for browsing hot topics, switching tabs, reading posts and replies, and signing in inside the card.
+- Updated the built-in card adaptation guide and script template to avoid nested `:has()` selectors and use JS-assigned `data-*` attributes for complex containers.
+
+### 更新内容
+
+- 官方插件列表新增「V2EX 最热」，支持浏览热门话题、切换频道、卡内阅读帖子与回复以及卡内登录。
+- 更新内置卡片适配指南与脚本模板，提示避免嵌套使用 `:has()`，复杂容器改由 JS 打 `data-*` 标记匹配样式。
+
 ## 0.2.7
 
 ### What's New
