@@ -61,6 +61,7 @@ https://raw.githubusercontent.com/nimingzhang/spicydog/main/index.json
 | [Gmail 邮件雷达](plugins/GmailRadar.user.js) | 未读验证码置顶一键复制，VIP 重要邮件高亮提醒 |
 | [Hacker News 热榜](plugins/HN.user.js) | 浏览首页文章、得分和评论 |
 | [少数派精选](plugins/SSPai.user.js) | 把少数派首页整理成杂志风精选列表，显示作者、点赞与评论，点击在默认浏览器打开 |
+| [V2EX 最热](plugins/V2EX.user.js) | 浏览 V2EX 热门话题、切换频道并在卡内阅读帖子与回复 |
 
 <!-- plugins:end -->
 

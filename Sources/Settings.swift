@@ -600,7 +600,7 @@ struct ScriptGenerationGuide {
     let glass = L("页面和列表透出宿主毛玻璃，不再叠加模糊或整页白底。复杂背景下可为文字局部加浅色衬底。输入框、按钮和选中态保留必要底色，菜单和弹窗用近乎不透明的浅底。")
     let theme = L("宿主固定浅色毛玻璃，系统深色时仍用浅色。不要用 prefers-color-scheme、matchMedia 或原站主题自动切换。根节点声明 color-scheme: light，它无法阻止原站深色媒体查询。")
     let colors = L("沿用模板局部色板，显式设置标题、正文、辅助文字和链接颜色。检查原站变量、子元素、-webkit-text-fill-color、占位符及 SVG 的 fill/stroke，单色图标可用 currentColor。按钮、标签、悬停、焦点、禁用和选中态都要检查前景与背景，保留焦点提示。")
-    let layers = L("只在目标区域出现时清除 html、body、应用外层和列表底色。避免全局通配重置、整体 opacity 和滤镜。单独处理 Shadow DOM 内部及挂到根节点外的业务弹窗，勿误伤登录页。")
+    let layers = L("只在目标区域出现时清除 html、body、应用外层和列表底色。禁止嵌套使用 :has()，复杂容器由 JS 命中后在 html 与目标节点打 data-* 标记再匹配样式。避免全局通配重置、整体 opacity 和滤镜。单独处理 Shadow DOM 内部及挂到根节点外的业务弹窗，勿误伤登录页。")
     let limits = L("内容区通常为 %1$@ × %2$@ CSS px，兼容 %3$@ px 宽和更矮窗口。按实际可用宽度布局，窄时网格转单列，标题换行，操作组放不下就移至下方。避免横向滚动，不用裁切或整体缩放掩盖溢出。", ToolCardLayout.standardContentWidth, ToolCardLayout.standardContentHeight, ToolCardLayout.narrowContentWidth)
     let scope = L("发布脚本必须声明 @name、@version（如 1.0.0）、@url 和 @match。@url 必须填写安装后默认打开的完整 HTTP 或 HTTPS 网址，不能含通配符。@match 单独指定脚本生效的同源页面，可写多条，不能代替 @url。样式只作用于目标区域。异步加载的内容也要适配，脚本重复执行时不能重复添加元素。")
     let links = """

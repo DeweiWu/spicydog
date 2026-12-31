@@ -53,6 +53,7 @@ Plugin names link to their source code. **Only install scripts you trust. They c
 | [Gmail Radar](plugins/GmailRadar.user.js) | Copy verification codes and highlight mail from VIP senders. |
 | [Hacker News](plugins/HN.user.js) | Browse top stories, scores and discussions. |
 | [SSPai](plugins/SSPai.user.js) | Browse featured articles and open them in your default browser. |
+| [V2EX Hot](plugins/V2EX.user.js) | Browse V2EX hot topics, switch tabs, and read posts and replies. |
 
 <!-- plugins:end -->
 

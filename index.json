@@ -13,6 +13,9 @@
     },
     {
       "script": "plugins/SSPai.user.js"
+    },
+    {
+      "script": "plugins/V2EX.user.js"
     }
   ]
 }

@@ -42,7 +42,7 @@ struct UserScript: Codable, Identifiable, Equatable {
 
         GM_addStyle(`
             @media (max-width: 420px) {
-                \(L("/* 仅在目标列表出现时清除底色。按实际结构补充铺满卡片的外层容器。 */"))
+                \(L("/* 仅在目标列表出现时清除底色。按实际结构补充铺满卡片的外层容器；勿嵌套 :has()，root 含 :has() 时改用 JS 打 data-* 标记。 */"))
                 html:has(${root}), body:has(${root}), ${root}, ${root} .site-list-item {
                     background: transparent !important;
                 }
