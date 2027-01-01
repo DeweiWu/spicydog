@@ -3,7 +3,7 @@
 // @name:en      V2EX Hot
 // @description  浏览 V2EX 热门话题、切换频道并在卡内阅读帖子与回复
 // @description:en Browse V2EX hot topics, switch tabs, and read posts and replies.
-// @version      1.0.0
+// @version      1.0.1
 // @url          https://www.v2ex.com/?tab=hot
 // @match        https://www.v2ex.com/
 // @match        https://www.v2ex.com/?*
@@ -649,6 +649,26 @@
                 text-decoration: underline !important;
             }
 
+            /* 主题页顶部的提示/报错盒子，需保持可见可用 */
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] {
+                display: block !important;
+                padding: 8px 0 !important;
+                margin: 0 0 8px !important;
+                border-bottom: 1px solid var(--mnt-divider) !important;
+                color: var(--mnt-text) !important;
+            }
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .problem,
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .inner,
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .cell {
+                padding: 6px 0 !important;
+                color: var(--mnt-text) !important;
+            }
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] a:link,
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] a:visited {
+                color: var(--mnt-accent) !important;
+                -webkit-text-fill-color: var(--mnt-accent);
+            }
+
             /* 帖子操作栏（登录态可见） */
             ${TOPIC_BOX} .topic_buttons {
                 display: flex !important;
@@ -946,17 +966,47 @@
         }
     }
 
-    function restoreListScrollIfMatched() {
-        const saved = readListState();
-        if (!saved || saved.url !== window.location.href || typeof saved.scrollY !== 'number') return;
+    function clearListState() {
         try {
             sessionStorage.removeItem(LIST_STATE_KEY);
         } catch {
             // ignore
         }
+    }
+
+    function restoreListScrollIfMatched() {
+        const saved = readListState();
+        if (!saved) return;
+        if (saved.url !== window.location.href || typeof saved.scrollY !== 'number') {
+            // 回到非来源列表页时丢弃过期滚动位置，避免稍后切回原频道时误跳转
+            clearListState();
+            return;
+        }
+        clearListState();
         window.requestAnimationFrame(() => {
             window.scrollTo(0, saved.scrollY);
         });
+    }
+
+    function findTopicBox() {
+        const boxes = document.querySelectorAll('#Main > .box');
+        for (const box of boxes) {
+            if (box.querySelector('.header h1')) return box;
+        }
+        return null;
+    }
+
+    function markTopicNoticeBoxes(topicBox) {
+        document.querySelectorAll('#Main > .box').forEach((box) => {
+            if (box !== topicBox) box.dataset.sdV2exNotice = '1';
+        });
+    }
+
+    function isSessionBoundTopicAction(pathname) {
+        return (
+            /^\/(?:favorite|unfavorite|thank|ignore|unignore)\/(?:topic|reply)\/\d+$/.test(pathname) ||
+            /^\/(?:edit|append)\/topic\/\d+$/.test(pathname)
+        );
     }
 
     function isLoggedIn() {
@@ -1068,6 +1118,7 @@
     function initTopicPage(topicBox) {
         document.documentElement.dataset.sdV2ex = 'topic';
         topicBox.dataset.sdV2exTopic = '1';
+        markTopicNoticeBoxes(topicBox);
         forceLightTheme();
 
         let header = document.getElementById('sd-v2ex-detail-header');
@@ -1160,14 +1211,16 @@
                 }
 
                 if (mode === 'topic') {
-                    // 帖子分页、返回首页/频道、登录页、站内其他帖子链接保留卡内打开
+                    // 帖子分页、返回首页/频道、登录页、站内其他帖子，以及依赖当前 WebView 会话
+                    // once token 的收藏/取消收藏/感谢/忽略等操作保留卡内打开
                     if (
                         sameOrigin &&
                         (parsed.pathname.startsWith('/t/') ||
                             parsed.pathname === '/' ||
                             parsed.pathname === '/signin' ||
                             link.classList.contains('page_normal') ||
-                            link.classList.contains('page_current'))
+                            link.classList.contains('page_current') ||
+                            isSessionBoundTopicAction(parsed.pathname))
                     ) {
                         return;
                     }
@@ -1188,9 +1241,9 @@
             return;
         }
 
-        const topicBox = document.querySelector('#Main > .box');
-        if (window.location.pathname.startsWith('/t/') && topicBox && topicBox.querySelector('.header h1')) {
-            initTopicPage(topicBox);
+        if (window.location.pathname.startsWith('/t/')) {
+            const topicBox = findTopicBox();
+            if (topicBox) initTopicPage(topicBox);
         }
     }
 
