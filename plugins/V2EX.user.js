@@ -3,11 +3,13 @@
 // @name:en      V2EX Hot
 // @description  浏览 V2EX 热门话题、切换频道并在卡内阅读帖子与回复
 // @description:en Browse V2EX hot topics, switch tabs, and read posts and replies.
-// @version      1.0.0
+// @version      1.0.2
 // @url          https://www.v2ex.com/?tab=hot
 // @match        https://www.v2ex.com/
 // @match        https://www.v2ex.com/?*
 // @match        https://www.v2ex.com/t/*
+// @match        https://www.v2ex.com/edit/topic/*
+// @match        https://www.v2ex.com/append/topic/*
 // @run-at       document-end
 // @grant        GM_addStyle
 // ==/UserScript==
@@ -25,10 +27,12 @@
     const TOPIC_ROOT = 'html[data-sd-v2ex="topic"]';
     const TOPIC_BOX = `${TOPIC_ROOT} #Main > .box[data-sd-v2ex-topic="1"]`;
     const REPLIES_BOX = `${TOPIC_ROOT} #topic-replies`;
+    const EDIT_ROOT = 'html[data-sd-v2ex="edit"]';
+    const EDIT_BOX = `${EDIT_ROOT} #Main > .box[data-sd-v2ex-edit="1"]`;
 
     GM_addStyle(`
         @media (max-width: 420px) {
-            /* 公共外层：仅在命中列表页或帖子详情页时生效，避免误伤登录/验证页 */
+            /* 公共外层：仅在命中列表页、帖子详情页或编辑/附言页时生效，避免误伤登录/验证页 */
             ${ROOT} {
                 color-scheme: light !important;
                 background: transparent !important;
@@ -117,7 +121,8 @@
 
             /* 公共顶部操作栏与按钮 */
             #sd-v2ex-header,
-            #sd-v2ex-detail-header {
+            #sd-v2ex-detail-header,
+            #sd-v2ex-edit-header {
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
@@ -649,6 +654,26 @@
                 text-decoration: underline !important;
             }
 
+            /* 主题页顶部的提示/报错盒子，需保持可见可用 */
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] {
+                display: block !important;
+                padding: 8px 0 !important;
+                margin: 0 0 8px !important;
+                border-bottom: 1px solid var(--mnt-divider) !important;
+                color: var(--mnt-text) !important;
+            }
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .problem,
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .inner,
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .cell {
+                padding: 6px 0 !important;
+                color: var(--mnt-text) !important;
+            }
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] a:link,
+            ${TOPIC_ROOT} #Main > .box[data-sd-v2ex-notice="1"] a:visited {
+                color: var(--mnt-accent) !important;
+                -webkit-text-fill-color: var(--mnt-accent);
+            }
+
             /* 帖子操作栏（登录态可见） */
             ${TOPIC_BOX} .topic_buttons {
                 display: flex !important;
@@ -889,6 +914,105 @@
                 font-size: 12px !important;
                 font-weight: 600 !important;
             }
+
+            /* ==================== 编辑 / 附言页 ==================== */
+            ${EDIT_ROOT} #Main > .box[data-sd-v2ex-notice="1"] {
+                display: block !important;
+                padding: 8px 0 !important;
+                margin: 0 0 8px !important;
+                border-bottom: 1px solid var(--mnt-divider) !important;
+                color: var(--mnt-text) !important;
+            }
+            ${EDIT_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .problem,
+            ${EDIT_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .inner,
+            ${EDIT_ROOT} #Main > .box[data-sd-v2ex-notice="1"] .cell,
+            ${EDIT_BOX} .problem,
+            ${EDIT_BOX} .message {
+                display: block !important;
+                padding: 6px 0 !important;
+                color: var(--mnt-text) !important;
+                overflow-wrap: anywhere !important;
+                word-break: break-word !important;
+            }
+            ${EDIT_BOX} .header,
+            ${EDIT_BOX} > .cell:first-child {
+                padding: 10px 0 8px !important;
+                border-bottom: 1px solid var(--mnt-divider) !important;
+                font-size: 12px !important;
+                color: var(--mnt-muted) !important;
+            }
+            ${EDIT_BOX} .header a:link,
+            ${EDIT_BOX} .header a:visited,
+            ${EDIT_BOX} > .cell:first-child a:link,
+            ${EDIT_BOX} > .cell:first-child a:visited {
+                color: var(--mnt-muted) !important;
+                -webkit-text-fill-color: var(--mnt-muted);
+                text-decoration: none !important;
+            }
+            ${EDIT_BOX} .cell,
+            ${EDIT_BOX} .inner,
+            ${EDIT_BOX} form {
+                padding: 8px 0 !important;
+                min-width: 0 !important;
+            }
+            ${EDIT_BOX} table,
+            ${EDIT_BOX} tbody,
+            ${EDIT_BOX} tr,
+            ${EDIT_BOX} td {
+                display: block !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+            }
+            ${EDIT_BOX} input[type="text"],
+            ${EDIT_BOX} input.sll,
+            ${EDIT_BOX} input.sl,
+            ${EDIT_BOX} textarea,
+            ${EDIT_BOX} textarea.mll,
+            ${EDIT_BOX} select,
+            ${EDIT_BOX} #topic_title,
+            ${EDIT_BOX} #topic_content,
+            ${EDIT_BOX} #topic_supplement {
+                display: block !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+                margin: 0 0 8px !important;
+                padding: 8px !important;
+                border-radius: 8px !important;
+                border: 1px solid var(--mnt-control-border) !important;
+                background: rgba(255, 255, 255, 0.85) !important;
+                color: var(--mnt-title) !important;
+                -webkit-text-fill-color: var(--mnt-title);
+                font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif !important;
+            }
+            ${EDIT_BOX} #topic_title,
+            ${EDIT_BOX} textarea[name="title"] {
+                min-height: 44px !important;
+                resize: vertical !important;
+            }
+            ${EDIT_BOX} #topic_content,
+            ${EDIT_BOX} #topic_supplement,
+            ${EDIT_BOX} textarea[name="content"],
+            ${EDIT_BOX} textarea.mll {
+                min-height: 120px !important;
+                resize: vertical !important;
+            }
+            ${EDIT_BOX} input[type="submit"],
+            ${EDIT_BOX} .super.normal.button {
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                min-height: 28px !important;
+                padding: 0 12px !important;
+                border-radius: 7px !important;
+                border: 1px solid #175cd3 !important;
+                background: #175cd3 !important;
+                color: #ffffff !important;
+                -webkit-text-fill-color: #ffffff;
+                font-size: 12px !important;
+                font-weight: 600 !important;
+            }
         }
     `);
 
@@ -946,16 +1070,80 @@
         }
     }
 
-    function restoreListScrollIfMatched() {
-        const saved = readListState();
-        if (!saved || saved.url !== window.location.href || typeof saved.scrollY !== 'number') return;
+    function clearListState() {
         try {
             sessionStorage.removeItem(LIST_STATE_KEY);
         } catch {
             // ignore
         }
+    }
+
+    function restoreListScrollIfMatched() {
+        const saved = readListState();
+        if (!saved) return;
+        if (saved.url !== window.location.href || typeof saved.scrollY !== 'number') {
+            // 回到非来源列表页时丢弃过期滚动位置，避免稍后切回原频道时误跳转
+            clearListState();
+            return;
+        }
+        clearListState();
         window.requestAnimationFrame(() => {
             window.scrollTo(0, saved.scrollY);
+        });
+    }
+
+    function findTopicBox() {
+        const boxes = document.querySelectorAll('#Main > .box');
+        for (const box of boxes) {
+            if (box.querySelector('.header h1')) return box;
+        }
+        return null;
+    }
+
+    function markTopicNoticeBoxes(topicBox) {
+        document.querySelectorAll('#Main > .box').forEach((box) => {
+            if (box !== topicBox) box.dataset.sdV2exNotice = '1';
+        });
+    }
+
+    function isSessionBoundTopicAction(pathname) {
+        return (
+            /^\/(?:favorite|unfavorite|thank|ignore|unignore)\/(?:topic|reply)\/\d+$/.test(pathname) ||
+            /^\/(?:edit|append)\/topic\/\d+$/.test(pathname)
+        );
+    }
+
+    function editorTopicId(pathname) {
+        const match = String(pathname || '').match(/^\/(?:edit|append)\/topic\/(\d+)\/?$/);
+        return match ? match[1] : null;
+    }
+
+    function isSignInPage() {
+        if (document.querySelector('#Main form[action="/signin"], #Main form[action^="/signin?"]')) {
+            return true;
+        }
+        const header = document.querySelector('#Main .header');
+        const headerText = header ? header.textContent : '';
+        return /sign\s*in|登录/i.test(`${document.title} ${headerText}`);
+    }
+
+    function findEditorBox() {
+        const boxes = document.querySelectorAll('#Main > .box');
+        for (const box of boxes) {
+            if (
+                box.querySelector(
+                    'form[action*="/edit/topic/"], form[action*="/append/topic/"], #topic_title, #topic_content, #topic_supplement, textarea[name="content"]'
+                )
+            ) {
+                return box;
+            }
+        }
+        return boxes.length ? boxes[0] : null;
+    }
+
+    function markEditorNoticeBoxes(editBox) {
+        document.querySelectorAll('#Main > .box').forEach((box) => {
+            if (box !== editBox) box.dataset.sdV2exNotice = '1';
         });
     }
 
@@ -1068,6 +1256,7 @@
     function initTopicPage(topicBox) {
         document.documentElement.dataset.sdV2ex = 'topic';
         topicBox.dataset.sdV2exTopic = '1';
+        markTopicNoticeBoxes(topicBox);
         forceLightTheme();
 
         let header = document.getElementById('sd-v2ex-detail-header');
@@ -1110,6 +1299,44 @@
             if (loginBtn) actions.append(loginBtn);
             header.append(backBtn, actions);
             topicBox.prepend(header);
+        }
+    }
+
+    function initEditorPage(editBox, topicId) {
+        document.documentElement.dataset.sdV2ex = 'edit';
+        editBox.dataset.sdV2exEdit = '1';
+        markEditorNoticeBoxes(editBox);
+        forceLightTheme();
+
+        let header = document.getElementById('sd-v2ex-edit-header');
+        if (!header) {
+            header = document.createElement('div');
+            header.id = 'sd-v2ex-edit-header';
+
+            const backBtn = document.createElement('button');
+            backBtn.type = 'button';
+            backBtn.className = 'sd-v2ex-btn';
+            backBtn.textContent = '← 返回';
+            backBtn.addEventListener('click', () => {
+                window.location.href = `/t/${topicId}`;
+            });
+
+            const actions = document.createElement('div');
+            actions.className = 'sd-v2ex-actions';
+
+            const originBtn = document.createElement('button');
+            originBtn.type = 'button';
+            originBtn.className = 'sd-v2ex-btn';
+            originBtn.textContent = '原站';
+            originBtn.addEventListener('click', (event) => {
+                if (!openExternally(window.location.href, event)) {
+                    window.open(window.location.href, '_blank', 'noopener,noreferrer');
+                }
+            });
+
+            actions.append(originBtn);
+            header.append(backBtn, actions);
+            editBox.prepend(header);
         }
     }
 
@@ -1160,18 +1387,35 @@
                 }
 
                 if (mode === 'topic') {
-                    // 帖子分页、返回首页/频道、登录页、站内其他帖子链接保留卡内打开
+                    // 帖子分页、返回首页/频道、登录页、站内其他帖子，以及依赖当前 WebView 会话
+                    // once token 的收藏/取消收藏/感谢/忽略等操作保留卡内打开
                     if (
                         sameOrigin &&
                         (parsed.pathname.startsWith('/t/') ||
                             parsed.pathname === '/' ||
                             parsed.pathname === '/signin' ||
                             link.classList.contains('page_normal') ||
-                            link.classList.contains('page_current'))
+                            link.classList.contains('page_current') ||
+                            isSessionBoundTopicAction(parsed.pathname))
                     ) {
                         return;
                     }
                     // 站外链接、用户主页、节点页、标签页交给系统浏览器
+                    openExternally(parsed.href, event);
+                    return;
+                }
+
+                if (mode === 'edit') {
+                    // 返回帖子、首页、登录页，以及同一主题的编辑/附言地址保留卡内；表单 POST 不走链接拦截
+                    if (
+                        sameOrigin &&
+                        (parsed.pathname.startsWith('/t/') ||
+                            parsed.pathname === '/' ||
+                            parsed.pathname === '/signin' ||
+                            isSessionBoundTopicAction(parsed.pathname))
+                    ) {
+                        return;
+                    }
                     openExternally(parsed.href, event);
                 }
             },
@@ -1188,10 +1432,16 @@
             return;
         }
 
-        const topicBox = document.querySelector('#Main > .box');
-        if (window.location.pathname.startsWith('/t/') && topicBox && topicBox.querySelector('.header h1')) {
-            initTopicPage(topicBox);
+        if (window.location.pathname.startsWith('/t/')) {
+            const topicBox = findTopicBox();
+            if (topicBox) initTopicPage(topicBox);
+            return;
         }
+
+        const topicId = editorTopicId(window.location.pathname);
+        if (!topicId || isSignInPage()) return;
+        const editBox = findEditorBox();
+        if (editBox) initEditorPage(editBox, topicId);
     }
 
     try {
